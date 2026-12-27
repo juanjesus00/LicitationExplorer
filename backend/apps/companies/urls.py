@@ -1,8 +1,21 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .views import CompanyViewSet
+from .documents import CompanyDocumentViewSet
+from .views import AcceptInvitationView, CompanyViewSet
 
 router = DefaultRouter()
 router.register("companies", CompanyViewSet, basename="company")
 
-urlpatterns = router.urls
+doc_list = CompanyDocumentViewSet.as_view({"get": "list", "post": "create"})
+doc_detail = CompanyDocumentViewSet.as_view(
+    {"get": "retrieve", "patch": "partial_update", "put": "update", "delete": "destroy"}
+)
+doc_reindex = CompanyDocumentViewSet.as_view({"post": "reindex"})
+
+urlpatterns = router.urls + [
+    path("companies/<int:company_pk>/documents/", doc_list, name="company-document-list"),
+    path("companies/<int:company_pk>/documents/<int:pk>/", doc_detail, name="company-document-detail"),
+    path("companies/<int:company_pk>/documents/<int:pk>/reindex/", doc_reindex, name="company-document-reindex"),
+    path("companies/<int:company_pk>/invitation/accept/", AcceptInvitationView.as_view(), name="company-invitation-accept"),
+]

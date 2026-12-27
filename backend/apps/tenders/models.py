@@ -209,3 +209,33 @@ class TenderSourceRecord(models.Model):
     class Meta:
         ordering = ["-ingested_at"]
         indexes = [models.Index(fields=["source", "external_id"])]
+
+
+class CompanyTenderState(models.Model):
+    """Estado de una licitación para una empresa: guardada, descartada, pipeline y feedback."""
+
+    class Pipeline(models.TextChoices):
+        NONE = "none", "Sin pipeline"
+        STUDYING = "studying", "En estudio"
+        PREPARING = "preparing", "Preparando oferta"
+        SUBMITTED = "submitted", "Presentada"
+        DISCARDED = "discarded", "Descartada"
+
+    class Feedback(models.TextChoices):
+        RELEVANT = "relevant", "Relevante"
+        NOT_RELEVANT = "not_relevant", "No relevante"
+        NOT_INTERESTED = "not_interested", "No me interesa"
+
+    company = models.ForeignKey("companies.Company", on_delete=models.CASCADE, related_name="tender_states")
+    tender = models.ForeignKey(Tender, on_delete=models.CASCADE, related_name="company_states")
+    saved = models.BooleanField(default=False)
+    discarded = models.BooleanField(default=False)
+    pipeline = models.CharField(max_length=20, choices=Pipeline.choices, default=Pipeline.NONE)
+    feedback = models.CharField(max_length=20, choices=Feedback.choices, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["company", "tender"], name="uniq_company_tender_state")]
+        indexes = [models.Index(fields=["company", "saved"]), models.Index(fields=["company", "discarded"])]

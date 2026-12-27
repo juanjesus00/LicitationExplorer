@@ -1,3 +1,8 @@
-from django.urls import path
+from rest_framework.routers import DefaultRouter
 
-urlpatterns = []
+from .views import TenderViewSet
+
+router = DefaultRouter()
+router.register("tenders", TenderViewSet, basename="tender")
+
+urlpatterns = router.urls

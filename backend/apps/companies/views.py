@@ -1,16 +1,24 @@
-from django.shortcuts import get_object_or_404
-from rest_framework import mixins, status, viewsets
+from django.contrib.auth import get_user_model
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.audit.services import audit
 
 from .models import Company, CompanyMembership, CompanyRole
-from .permissions import user_company_ids, can_edit_company
+from .permissions import can_edit_company, membership_for, user_company_ids
 from .serializers import CompanySerializer, MembershipSerializer
 
 ONBOARDING_STEPS = 7
+User = get_user_model()
+
+
+class InviteMemberSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    role = serializers.ChoiceField(choices=CompanyRole.choices)
 
 
 class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
@@ -19,7 +27,7 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Company.objects.filter(id__in=user_company_ids(self.request.user))
+        return Company.objects.filter(id__in=user_company_ids(self.request.user)).order_by("id")
 
     def perform_create(self, serializer):
         company = serializer.save(created_by=self.request.user)
@@ -29,7 +37,6 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
 
     def perform_update(self, serializer):
         if not can_edit_company(self.request.user, serializer.instance):
-            from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("Sin permiso para editar esta empresa.")
         serializer.save()
 
@@ -56,8 +63,10 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
         company = self.get_object()
         step_no = int(step)
         if not 1 <= step_no <= ONBOARDING_STEPS:
-            return Response({"error": {"code": "invalid_step", "message": "Paso no válido."}},
+            return Response({"error": {"code": "invalid_step", "message": "Paso no válido.", "details": None}},
                             status=status.HTTP_400_BAD_REQUEST)
+        if not can_edit_company(request.user, company):
+            raise PermissionDenied("Sin permiso para editar esta empresa.")
         ser = CompanySerializer(company, data=request.data, partial=True)
         ser.is_valid(raise_exception=True)
         ser.save()
@@ -68,6 +77,8 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
     @action(detail=True, methods=["post"])
     def onboarding(self, request, pk=None):
         company = self.get_object()
+        if not can_edit_company(request.user, company):
+            raise PermissionDenied("Sin permiso para editar esta empresa.")
         company.onboarding_completed = True
         company.onboarding_step = ONBOARDING_STEPS
         company.radar_needs_update = True
@@ -75,8 +86,52 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
         audit(request.user, "onboarding.completed", company=company)
         return Response(CompanySerializer(company).data)
 
-    @action(detail=True, methods=["get"])
+    @action(detail=True, methods=["get", "post"])
     def members(self, request, pk=None):
         company = self.get_object()
-        qs = CompanyMembership.objects.filter(company=company).select_related("user")
-        return Response(MembershipSerializer(qs, many=True).data)
+        if request.method == "GET":
+            qs = CompanyMembership.objects.filter(company=company).select_related("user")
+            return Response(MembershipSerializer(qs, many=True).data)
+
+        # Invitar: solo el administrador de la empresa.
+        m = membership_for(request.user, company)
+        if not (m and m.role == CompanyRole.COMPANY_ADMIN):
+            raise PermissionDenied("Solo el administrador puede invitar miembros.")
+        ser = InviteMemberSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        user = User.objects.filter(username=ser.validated_data["email"].lower().strip()).first()
+        if user is None:
+            return Response({"error": {"code": "user_not_found",
+                                       "message": "No existe una cuenta con ese email.", "details": None}},
+                            status=status.HTTP_404_NOT_FOUND)
+        membership, created = CompanyMembership.objects.get_or_create(
+            user=user, company=company,
+            defaults={"role": ser.validated_data["role"], "status": CompanyMembership.Status.INVITED},
+        )
+        if not created:
+            return Response({"error": {"code": "already_member",
+                                       "message": "Este usuario ya tiene acceso o una invitación.",
+                                       "details": None}}, status=status.HTTP_400_BAD_REQUEST)
+        audit(request.user, "membership.invited", company=company, target=membership.id)
+        return Response(MembershipSerializer(membership).data, status=status.HTTP_201_CREATED)
+
+
+class AcceptInvitationView(APIView):
+    """El usuario invitado acepta la invitación de una empresa."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, company_pk):
+        from django.utils import timezone
+
+        membership = CompanyMembership.objects.filter(
+            user=request.user, company_id=company_pk, status=CompanyMembership.Status.INVITED
+        ).first()
+        if membership is None:
+            return Response({"error": {"code": "not_found", "message": "Invitación no encontrada.",
+                                       "details": None}}, status=status.HTTP_404_NOT_FOUND)
+        membership.status = CompanyMembership.Status.ACTIVE
+        membership.accepted_at = timezone.now()
+        membership.save(update_fields=["status", "accepted_at", "updated_at"])
+        audit(request.user, "membership.accepted", company=membership.company, target=membership.id)
+        return Response(MembershipSerializer(membership).data)
