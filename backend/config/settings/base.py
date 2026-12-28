@@ -79,12 +79,24 @@ TEMPLATES = [
     },
 ]
 
-DATABASES = {
-    "default": dj_database_url.parse(
-        env("DATABASE_URL", "postgres://licita:licita@localhost:5432/licitaradar"),
-        conn_max_age=60,
-    )
-}
+def build_databases(sqlite_default=False):
+    """Elige la base de datos.
+
+    Orden: DATABASE_URL (si existe), luego USE_SQLITE, luego PostgreSQL.
+    USE_SQLITE usa db.sqlite3 en backend/. Su valor por defecto depende del modo:
+    development usa SQLite, production usa PostgreSQL (Docker).
+    """
+    url = env("DATABASE_URL")
+    if url:
+        return {"default": dj_database_url.parse(url, conn_max_age=60)}
+    if env_bool("USE_SQLITE", sqlite_default):
+        return {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
+    return {
+        "default": dj_database_url.parse("postgres://licita:licita@localhost:5432/licitaradar", conn_max_age=60)
+    }
+
+
+DATABASES = build_databases()
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
