@@ -1,7 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
+import { buttonClass, inputClass } from '../auth/AuthPages'
 
 type TenderRow = {
   id: number
@@ -102,11 +104,41 @@ export function MemoriesPage() {
   )
 }
 
-// Ajustes de la cuenta: enlaces a las secciones de empresa.
+// Perfil de usuario: ver y cambiar el nombre.
+function UserProfile() {
+  const qc = useQueryClient()
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: async () => (await api.get<{ user: { name: string; email: string } }>('/auth/me/')).data.user,
+  })
+  const [name, setName] = useState('')
+  const save = useMutation({
+    mutationFn: () => api.patch('/auth/me/', { name }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['auth-me'] }),
+  })
+  useEffect(() => { if (data) setName(data.name) }, [data])
+  if (isLoading) return <p>Cargando perfil…</p>
+  if (error) return <p role="alert" className="text-red-700">{errorMessage(error)}</p>
+  return (
+    <form className="space-y-3 rounded bg-white p-4 shadow" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+      <h2 className="font-semibold">Mi perfil</h2>
+      <p className="text-sm text-slate-600">Email: {data?.email}</p>
+      <label className="block text-sm">
+        Nombre
+        <input className={inputClass + ' mt-1'} value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <button className={buttonClass} disabled={save.isPending || name.trim().length < 2}>Guardar nombre</button>
+      {save.isSuccess && <p className="text-sm text-emerald-800">Nombre guardado.</p>}
+    </form>
+  )
+}
+
+// Ajustes de la cuenta: perfil de usuario y enlaces a las secciones de empresa.
 export function SettingsPage() {
   return (
     <section className="max-w-2xl space-y-3">
       <h1 className="text-2xl font-semibold">Configuración</h1>
+      <UserProfile />
       <ul className="list-disc space-y-2 pl-5">
         <li><Link to="/app/empresa" className="underline">Perfil de la empresa</Link></li>
         <li><Link to="/app/empresa/documentos" className="underline">Documentos</Link></li>

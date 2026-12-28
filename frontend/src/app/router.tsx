@@ -11,6 +11,11 @@ import { PipelinePage, PlansPage, SubscriptionPage } from '../features/billing/B
 import { CompanySwitcher } from '../features/company/CompanySwitcher'
 import { CompanyDocumentsPage, CompanyMembersPage } from '../features/company/CompanyAdminPages'
 import { AdminHomePage, CalendarPage, MemoriesPage, SavedTendersPage, SettingsPage } from '../features/workspace/WorkspacePages'
+import { NotificationsPage } from '../features/workspace/NotificationsPage'
+import {
+  PublicCommunityPage, PublicMunicipalityPage, PublicProvincePage, PublicSectorPage,
+  PublicTenderDetailPage, PublicTendersPage,
+} from '../features/tenders/PublicTenderPages'
 
 // Rutas privadas: exigen sesión. Las páginas se añaden por fase.
 function RequireAuth() {
@@ -72,6 +77,12 @@ export const router = createBrowserRouter([
   { path: '/planes', element: <PlansPage /> },
   { path: '/como-funciona', element: <HowItWorksPage /> },
   { path: '/recuperar-contrasena', element: <ResetPasswordPage /> },
+  { path: '/licitaciones', element: <PublicTendersPage /> },
+  { path: '/licitaciones/:id', element: <PublicTenderDetailPage /> },
+  { path: '/licitaciones/comunidad/:slug', element: <PublicCommunityPage /> },
+  { path: '/licitaciones/provincia/:slug', element: <PublicProvincePage /> },
+  { path: '/licitaciones/ayuntamiento/:slug', element: <PublicMunicipalityPage /> },
+  { path: '/licitaciones/sector/:slug', element: <PublicSectorPage /> },
   {
     path: '/app',
     element: <RequireAuth />,
@@ -79,6 +90,7 @@ export const router = createBrowserRouter([
       { path: 'dashboard', element: <DashboardPage /> },
       { path: 'recomendadas', element: <RecommendationsPage /> },
       { path: 'alertas', element: <AlertsPage /> },
+      { path: 'notificaciones', element: <NotificationsPage /> },
       { path: 'admin/importar', element: <IngestionPage /> },
       { path: 'pipeline', element: <PipelinePage /> },
       { path: 'suscripcion', element: <SubscriptionPage /> },

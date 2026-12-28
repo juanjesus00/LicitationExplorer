@@ -39,6 +39,14 @@ function SectionEditor({ analysisId, section }: { analysisId: string; section: S
     mutationFn: () => api.patch(`/analyses/${analysisId}/memory/sections/${section.id}/`, { content: text }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', analysisId] }),
   })
+  const importFile = useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return api.post(`/analyses/${analysisId}/memory/sections/${section.id}/import/`, form)
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', analysisId] }),
+  })
   const { data: versions = [] } = useQuery({
     queryKey: ['versions', section.id],
     enabled: showVersions,
@@ -61,7 +69,16 @@ function SectionEditor({ analysisId, section }: { analysisId: string; section: S
           Guardar
         </button>
         <button className="text-sm underline" onClick={() => setShowVersions((v) => !v)}>Versiones</button>
+        <label className="cursor-pointer text-sm underline">
+          Importar .md/.txt
+          <input type="file" accept=".md,.txt" className="hidden" onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) importFile.mutate(file)
+            e.target.value = ''
+          }} />
+        </label>
       </div>
+      {importFile.error && <p role="alert" className="text-sm text-red-700">{errorMessage(importFile.error)}</p>}
       {showVersions && (
         <ul className="space-y-1 text-sm">
           {versions.map((v) => (

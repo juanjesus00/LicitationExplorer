@@ -122,6 +122,13 @@ class PasswordResetConfirmView(APIView):
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def patch(self, request):
+        """Edita el nombre del usuario."""
+        ser = UserSerializer(request.user, data=request.data, partial=True)
+        ser.is_valid(raise_exception=True)
+        ser.save()
+        return Response(ser.data)
+
     def get(self, request):
         memberships = CompanyMembership.objects.filter(user=request.user, status="active").select_related("company")
         return Response(

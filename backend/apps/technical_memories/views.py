@@ -66,6 +66,28 @@ class TechnicalMemoryViewSet(viewsets.ViewSet):
         check_claims(section, analysis.company)
         return Response(MemorySectionSerializer(section).data)
 
+    @action(detail=False, methods=["post"], url_path=r"sections/(?P<section_pk>\d+)/import")
+    def import_text(self, request, analysis_pk=None, section_pk=None):
+        """Añade texto de un .txt o .md subido por el usuario a una sección."""
+        analysis = self._analysis(request, analysis_pk)
+        self._edit(request, analysis)
+        memory = ensure_memory(analysis)
+        section = memory.sections.filter(pk=section_pk).first()
+        if section is None:
+            raise ValidationError({"section": ["No existe."]})
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise ValidationError({"file": ["Suba un archivo .txt o .md."]})
+        if not upload.name.lower().endswith((".txt", ".md")):
+            raise ValidationError({"file": ["Solo se admiten archivos .txt o .md."]})
+        if upload.size > 512 * 1024:
+            raise ValidationError({"file": ["El archivo supera 512 KB."]})
+        text = upload.read().decode("utf-8", errors="replace").strip()
+        content = f"{section.content}\n\n{text}".strip() if section.content else text
+        save_content(section, content, request.user)
+        check_claims(section, analysis.company)
+        return Response(MemorySectionSerializer(section).data)
+
     @action(detail=False, methods=["get"], url_path=r"sections/(?P<section_pk>\d+)/versions")
     def versions(self, request, analysis_pk=None, section_pk=None):
         analysis = self._analysis(request, analysis_pk)

@@ -88,6 +88,20 @@ class TenderAnalysisViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         ser.save()
         return Response(ser.data)
 
+    @action(detail=True, methods=["get"], url_path="summary", url_name="summary")
+    def summary(self, request, pk=None):
+        """Resumen de demo (proveedor mock). Sin IA real: usa los datos extraídos del pliego."""
+        analysis = self.get_object()
+        tender = analysis.tender
+        req_count = tender.requirements.count()
+        crit_count = tender.criteria.count()
+        text = (
+            f"[DEMO] {tender.title}. "
+            f"Requisitos detectados: {req_count}. Criterios de adjudicación: {crit_count}. "
+            "Revise el pliego original antes de presentar la oferta."
+        )
+        return Response({"provider": analysis.provider, "demo": True, "summary": text})
+
     @action(detail=True, methods=["get", "post"], url_path="tasks", url_name="tasks")
     def task_list(self, request, pk=None):
         analysis = self.get_object()

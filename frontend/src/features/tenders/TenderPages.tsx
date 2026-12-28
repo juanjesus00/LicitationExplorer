@@ -5,6 +5,28 @@ import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { buttonClass, inputClass } from '../auth/AuthPages'
 
+type TenderDoc = { id: number; doc_type: string; title: string; official_url: string }
+
+// Acceso directo a los documentos del pliego (PPT, PCAP, etc.) que tengan enlace oficial.
+export function DocumentLinks({ id }: { id: string }) {
+  const { data: docs = [], isLoading } = useQuery({
+    queryKey: ['tender-documents', id],
+    queryFn: async () => (await api.get<TenderDoc[]>(`/tenders/${id}/documents/`)).data,
+  })
+  if (isLoading) return <p>Cargando documentos…</p>
+  const available = docs.filter((d) => d.official_url)
+  if (available.length === 0) return <p className="text-sm">No hay documentos disponibles para esta licitación.</p>
+  return (
+    <ul className="list-disc space-y-1 pl-6 text-sm">
+      {available.map((d) => (
+        <li key={d.id}>
+          <a className="underline" href={d.official_url} target="_blank" rel="noreferrer">{d.title || d.doc_type}</a>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 type TenderRow = {
   id: number
   title: string
@@ -146,6 +168,21 @@ export function TenderDetailPage() {
           </button>
         </div>
       )}
+
+      <section>
+        <h2 className="mb-2 text-lg font-semibold">Proceso para entrar en la licitación</h2>
+        <ol className="list-decimal space-y-1 pl-6 text-sm">
+          <li>Guarde la licitación y revise el pliego (documentos abajo).</li>
+          <li>Abra el análisis para ver requisitos y criterios.</li>
+          <li>Prepare la memoria técnica por secciones.</li>
+          <li>Compruebe el plazo de presentación y envíe la oferta antes de la fecha.</li>
+        </ol>
+      </section>
+
+      <section>
+        <h2 className="mb-2 text-lg font-semibold">Documentos del pliego</h2>
+        <DocumentLinks id={id!} />
+      </section>
 
       <section>
         <h2 className="mb-2 text-lg font-semibold">Requisitos</h2>

@@ -34,7 +34,10 @@ class MunicipalitySerializer(serializers.ModelSerializer):
 class AuthoritySerializer(serializers.ModelSerializer):
     class Meta:
         model = ContractingAuthority
-        fields = ("id", "name", "type", "community", "province", "island", "municipality", "website")
+        fields = (
+            "id", "name", "type", "community", "province", "island", "municipality", "website",
+            "contact_email", "contact_phone", "contracting_profile_url",
+        )
 
 
 def _int_param(request, name):

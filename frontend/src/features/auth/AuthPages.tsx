@@ -142,8 +142,8 @@ export function ResetPasswordPage() {
   )
 }
 
-export const inputClass = 'w-full rounded border border-slate-300 px-3 py-2 focus:outline-2 focus:outline-emerald-700'
-export const buttonClass = 'rounded bg-emerald-800 px-4 py-2 font-medium text-white hover:bg-emerald-900 disabled:opacity-50'
+export const inputClass = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-emerald-700 focus:outline-2 focus:outline-emerald-700'
+export const buttonClass = 'w-full rounded-md bg-emerald-800 px-4 py-2 font-medium text-white transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50'
 
 export function Field({ label, id, error, children }: {
   label: string; id: string; error?: string; children: React.ReactNode
@@ -159,9 +159,11 @@ export function Field({ label, id, error, children }: {
 
 function AuthCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <main className="mx-auto mt-16 max-w-md rounded-lg bg-white p-8 shadow">
-      <h1 className="mb-6 text-2xl font-semibold">{title}</h1>
-      {children}
+    <main className="min-h-screen bg-gradient-to-b from-emerald-50 to-slate-100 px-4 py-12">
+      <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 shadow-lg">
+        <h1 className="mb-6 text-2xl font-semibold text-emerald-900">{title}</h1>
+        {children}
+      </div>
     </main>
   )
 }

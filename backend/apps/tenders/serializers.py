@@ -8,7 +8,7 @@ from .models import CompanyTenderState, Tender, TenderCriterion, TenderDocument,
 class AuthoritySummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = ContractingAuthority
-        fields = ("id", "name", "type")
+        fields = ("id", "name", "type", "website", "contact_email", "contact_phone", "contracting_profile_url")
 
 
 class TenderListSerializer(serializers.ModelSerializer):

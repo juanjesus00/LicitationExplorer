@@ -4,7 +4,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from apps.audit.services import audit
@@ -48,14 +48,19 @@ def active_company(request):
 
 
 class TenderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_class = TenderFilter
     throttle_scope = "public"
 
+    def get_permissions(self):
+        # Lectura pública (spec 18.1). Acciones de empresa exigen sesión.
+        if self.action in ("list", "retrieve"):
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        request.active_company = active_company(request)
+        request.active_company = active_company(request) if request.user.is_authenticated else None
 
     def get_serializer_class(self):
         return TenderListSerializer if self.action == "list" else TenderDetailSerializer

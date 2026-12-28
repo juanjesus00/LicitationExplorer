@@ -71,6 +71,11 @@ export function AnalysisDetailPage() {
       api.patch(`/analyses/${id}/items/${itemId}/`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   })
+  const { data: preview, refetch: loadPreview, isFetching: previewLoading } = useQuery({
+    queryKey: ['analysis-summary', id, companyId],
+    enabled: false,
+    queryFn: async () => (await api.get<{ demo: boolean; summary: string }>(`/analyses/${id}/summary/`)).data,
+  })
   const addTask = useMutation({
     mutationFn: (title: string) => api.post(`/analyses/${id}/tasks/`, { title }),
     onSuccess: () => { setTaskTitle(''); qc.invalidateQueries({ queryKey: key }) },
@@ -83,6 +88,13 @@ export function AnalysisDetailPage() {
       <Link to="/app/analisis" className="text-sm underline">← Volver a análisis</Link>
       <h1 className="text-2xl font-semibold">Matriz de cumplimiento</h1>
       <p className="text-sm text-slate-600">Proveedor: {a.provider} (modo demo)</p>
+      <section className="space-y-2 rounded bg-white p-4 shadow">
+        <h2 className="font-semibold">Vista previa del resumen (IA)</h2>
+        <button className="rounded border px-3 py-1 text-sm" onClick={() => loadPreview()} disabled={previewLoading}>
+          {previewLoading ? 'Generando…' : 'Generar vista previa'}
+        </button>
+        {preview && <p className="text-sm">{preview.summary}</p>}
+      </section>
       <table className="w-full bg-white text-sm shadow">
         <thead className="text-left">
           <tr><th className="p-2">Punto</th><th>Estado</th><th>Notas</th></tr>

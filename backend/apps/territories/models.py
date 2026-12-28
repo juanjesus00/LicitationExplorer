@@ -83,6 +83,8 @@ class ContractingAuthority(models.Model):
     municipality = models.ForeignKey(Municipality, null=True, blank=True, on_delete=models.SET_NULL)
     tax_id = models.CharField("NIF", max_length=20, blank=True)
     website = models.URLField(blank=True)
+    contact_email = models.EmailField(blank=True)
+    contact_phone = models.CharField(max_length=30, blank=True)
     contracting_profile_url = models.URLField(blank=True)
     external_id = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
