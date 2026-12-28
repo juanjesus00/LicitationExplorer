@@ -1,0 +1,75 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { api, errorMessage } from '../../lib/api'
+import { buttonClass } from '../auth/AuthPages'
+
+type Section = { id: number; title: string; content: string; unverified_claims: string[] }
+type Memory = { id: number; sections: Section[] }
+
+// Memoria técnica de un análisis: una sección por criterio. Las frases sin verificar se marcan.
+export function MemoryPage() {
+  const { analysisId } = useParams()
+  const { data: memory, error } = useQuery({
+    queryKey: ['memory', analysisId],
+    queryFn: async () => (await api.get<Memory>(`/analyses/${analysisId}/memory/`)).data,
+  })
+  if (error) return <p role="alert" className="text-red-700">{errorMessage(error)}</p>
+  if (!memory) return <p>Cargando…</p>
+  return (
+    <article className="max-w-3xl space-y-6">
+      <Link to={`/app/analisis/${analysisId}`} className="text-sm underline">← Volver al análisis</Link>
+      <h1 className="text-2xl font-semibold">Memoria técnica</h1>
+      <p className="text-sm text-slate-600">Texto de demo. No se ha usado IA real.</p>
+      {memory.sections.map((s) => (
+        <SectionEditor key={s.id} analysisId={analysisId!} section={s} />
+      ))}
+      {memory.sections.length === 0 && <p>Esta memoria no tiene secciones.</p>}
+    </article>
+  )
+}
+
+function SectionEditor({ analysisId, section }: { analysisId: string; section: Section }) {
+  const qc = useQueryClient()
+  const [text, setText] = useState(section.content)
+  const [showVersions, setShowVersions] = useState(false)
+  useEffect(() => setText(section.content), [section.content])
+
+  const save = useMutation({
+    mutationFn: () => api.patch(`/analyses/${analysisId}/memory/sections/${section.id}/`, { content: text }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', analysisId] }),
+  })
+  const { data: versions = [] } = useQuery({
+    queryKey: ['versions', section.id],
+    enabled: showVersions,
+    queryFn: async () => (await api.get<{ id: number; content: string; created_at: string }[]>(
+      `/analyses/${analysisId}/memory/sections/${section.id}/versions/`)).data,
+  })
+
+  return (
+    <section className="space-y-2 rounded bg-white p-4 shadow">
+      <h2 className="font-semibold">{section.title}</h2>
+      <textarea aria-label={`Texto de ${section.title}`} rows={6} className="w-full rounded border border-slate-300 p-2"
+        value={text} onChange={(e) => setText(e.target.value)} />
+      {section.unverified_claims.length > 0 && (
+        <p className="rounded bg-amber-100 p-2 text-sm">
+          Frases sin verificar en sus documentos: {section.unverified_claims.join(' · ')}
+        </p>
+      )}
+      <div className="flex gap-3">
+        <button className={buttonClass} onClick={() => save.mutate()} disabled={save.isPending || text === section.content}>
+          Guardar
+        </button>
+        <button className="text-sm underline" onClick={() => setShowVersions((v) => !v)}>Versiones</button>
+      </div>
+      {showVersions && (
+        <ul className="space-y-1 text-sm">
+          {versions.map((v) => (
+            <li key={v.id}>{new Date(v.created_at).toLocaleString('es-ES')}: {v.content.slice(0, 80)}</li>
+          ))}
+          {versions.length === 0 && <li>Sin versiones anteriores.</li>}
+        </ul>
+      )}
+    </section>
+  )
+}
