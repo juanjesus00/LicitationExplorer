@@ -1,13 +1,16 @@
 from django.utils import timezone
 
 from apps.companies.models import Company
-from apps.tenders.models import CompanyTenderState, Tender
+from apps.tenders.models import CompanyTenderState, Source, Tender
 
 from .models import TenderMatch
 from .scoring import CompanyProfile, TenderFacts, compute_fit
 
 # Licitaciones que entran en el radar: abiertas o próximas a cerrar.
 RADAR_STATUSES = [Tender.Status.OPEN, Tender.Status.CLOSING]
+
+# Solo licitaciones reales. Los datos demo (source=seed) no entran en el radar ni en las listas.
+REAL_SOURCES = [s for s in Source.values if s != Source.SEED]
 
 # Ajuste por feedback (spec 9.5). Es visible y reversible: se muestra en el desglose.
 FEEDBACK_ADJUST = {
@@ -66,7 +69,7 @@ def recalculate(company: Company) -> int:
     profile = company_profile(company)
     feedback = dict(CompanyTenderState.objects.filter(company=company).values_list("tender_id", "feedback"))
     count = 0
-    for tender in Tender.objects.filter(status__in=RADAR_STATUSES).select_related("authority"):
+    for tender in Tender.objects.filter(status__in=RADAR_STATUSES, source__in=REAL_SOURCES).select_related("authority"):
         result = compute_fit(tender_facts(tender, now), profile)
         total = result.total
         fb = feedback.get(tender.id)
@@ -88,6 +91,6 @@ def recalculate(company: Company) -> int:
         )
         count += 1
     TenderMatch.objects.filter(company=company).exclude(
-        tender__status__in=RADAR_STATUSES).delete()
+        tender__status__in=RADAR_STATUSES, tender__source__in=REAL_SOURCES).delete()
     Company.objects.filter(id=company.id).update(radar_needs_update=False)
     return count

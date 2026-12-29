@@ -14,7 +14,7 @@ from apps.tenders.models import CompanyTenderState, Tender
 
 from .models import TenderMatch
 from .serializers import TenderMatchSerializer
-from .services import RADAR_STATUSES, recalculate
+from .services import RADAR_STATUSES, REAL_SOURCES, recalculate
 
 HIGH_FIT = 70
 
@@ -31,8 +31,16 @@ class RecommendationListView(generics.ListAPIView):
 
     def get_queryset(self):
         company = _company(self.request, self.kwargs["company_pk"])
-        qs = (TenderMatch.objects.filter(company=company, tender__status__in=RADAR_STATUSES)
+        qs = (TenderMatch.objects.filter(company=company, tender__status__in=RADAR_STATUSES,
+                                         tender__source__in=REAL_SOURCES)
               .select_related("tender", "tender__authority").order_by("-total", "id"))
+        for param, field in (("community", "tender__community_id"), ("province", "tender__province_id")):
+            raw = self.request.query_params.get(param)
+            if raw:
+                try:
+                    qs = qs.filter(**{field: int(raw)})
+                except ValueError:
+                    raise ValidationError({param: ["Debe ser numérico."]})
         min_fit = self.request.query_params.get("min_fit")
         if min_fit is not None:
             try:
@@ -59,9 +67,10 @@ class DashboardView(APIView):
     def get(self, request, company_pk):
         company = _company(request, company_pk)
         now = timezone.now()
-        open_qs = Tender.objects.filter(status__in=RADAR_STATUSES)
+        open_qs = Tender.objects.filter(status__in=RADAR_STATUSES, source__in=REAL_SOURCES)
         states = CompanyTenderState.objects.filter(company=company)
-        matches = TenderMatch.objects.filter(company=company, tender__status__in=RADAR_STATUSES)
+        matches = TenderMatch.objects.filter(company=company, tender__status__in=RADAR_STATUSES,
+                                             tender__source__in=REAL_SOURCES)
         closing = open_qs.filter(submission_deadline__gte=now, submission_deadline__lte=now + timedelta(days=7))
         return Response({
             "radar_total": matches.count(),

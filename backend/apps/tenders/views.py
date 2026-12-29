@@ -12,7 +12,7 @@ from apps.companies.models import Company
 from apps.companies.permissions import membership_for, user_company_ids
 
 from .filters import TenderFilter
-from .models import CompanyTenderState, Tender
+from .models import CompanyTenderState, Source, Tender
 from .serializers import (
     FeedbackSerializer,
     PipelineSerializer,
@@ -66,7 +66,8 @@ class TenderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         return TenderListSerializer if self.action == "list" else TenderDetailSerializer
 
     def get_queryset(self):
-        qs = Tender.objects.select_related("authority").all()
+        # Los datos demo (source=seed) no se muestran como licitaciones reales.
+        qs = Tender.objects.select_related("authority").exclude(source=Source.SEED)
         company = self.request.active_company
         if company is not None:
             qs = qs.prefetch_related(

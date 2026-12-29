@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -6,6 +7,7 @@ import { Link } from 'react-router-dom'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { Field, buttonClass, inputClass } from '../auth/AuthPages'
+import { TerritorySelects } from '../tenders/TenderPages'
 
 type Match = {
   tender_id: number; title: string; authority: string; total: number
@@ -58,11 +60,15 @@ export function DashboardPage() {
 export function RecommendationsPage() {
   const qc = useQueryClient()
   const companyId = useSession((s) => s.companyId)
+  const [territory, setTerritory] = useState({ community: '', province: '' })
+  const params = new URLSearchParams(Object.entries(territory).filter(([, v]) => v))
   const { data, isLoading, error } = useQuery({
-    queryKey: ['recommendations', companyId],
+    queryKey: ['recommendations', companyId, params.toString()],
     enabled: companyId !== null,
-    queryFn: async () => (await api.get<{ results?: Match[] } | Match[]>(`/companies/${companyId}/recommendations/`)).data,
+    queryFn: async () => (await api.get<{ results?: Match[] } | Match[]>(`/companies/${companyId}/recommendations/?${params}`)).data,
   })
+  const changeTerritory = (key: 'community' | 'province', value: string) =>
+    setTerritory((t) => (key === 'community' ? { community: value, province: '' } : { ...t, province: value }))
   const recalc = useMutation({
     mutationFn: () => api.post(`/companies/${companyId}/recommendations/recalculate/`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['recommendations', companyId] }),
@@ -75,6 +81,9 @@ export function RecommendationsPage() {
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Recomendadas</h1>
         <button className={buttonClass} onClick={() => recalc.mutate()} disabled={recalc.isPending}>Recalcular</button>
+      </div>
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+        <TerritorySelects community={territory.community} province={territory.province} onChange={changeTerritory} />
       </div>
       {isLoading && <p>Cargando…</p>}
       {error && <p role="alert" className="text-red-700">{errorMessage(error)}</p>}

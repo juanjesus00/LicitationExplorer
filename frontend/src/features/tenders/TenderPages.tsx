@@ -40,15 +40,46 @@ type TenderRow = {
 
 const STATUS_LABEL: Record<string, string> = { open: 'Abierta', closing: 'Cierra pronto', closed: 'Cerrada' }
 
+// Selectores de comunidad autónoma y provincia. Al cambiar la comunidad se limpia la provincia.
+export function TerritorySelects({ community, province, onChange }: {
+  community: string; province: string; onChange: (key: 'community' | 'province', value: string) => void
+}) {
+  const { data: communities = [] } = useQuery({
+    queryKey: ['territory-communities'],
+    queryFn: async () => (await api.get<{ id: number; name: string }[]>('/territories/autonomous-communities/')).data,
+  })
+  const { data: provinces = [] } = useQuery({
+    queryKey: ['territory-provinces'],
+    queryFn: async () => (await api.get<{ id: number; name: string; community: number }[]>('/territories/provinces/')).data,
+  })
+  const visible = provinces.filter((p) => !community || String(p.community) === community)
+  return (
+    <>
+      <select aria-label="Comunidad autónoma" className={inputClass} value={community}
+        onChange={(e) => onChange('community', e.target.value)}>
+        <option value="">Todas las comunidades</option>
+        {communities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
+      <select aria-label="Provincia" className={inputClass} value={province}
+        onChange={(e) => onChange('province', e.target.value)}>
+        <option value="">Todas las provincias</option>
+        {visible.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+    </>
+  )
+}
+
 export function TendersListPage() {
   const [filters, setFilters] = useState({
-    q: '', status: '', deadline: '', budget_min: '', budget_max: '', cpv: '', ordering: 'deadline',
+    q: '', community: '', province: '', status: '', deadline: '', budget_min: '', budget_max: '', cpv: '', ordering: 'deadline',
   })
   const companyId = useSession((s) => s.companyId)
   const params = new URLSearchParams()
   Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, v) })
   const set = (k: keyof typeof filters) => (e: { target: { value: string } }) =>
     setFilters((f) => ({ ...f, [k]: e.target.value }))
+  const setTerritory = (key: 'community' | 'province', value: string) =>
+    setFilters((f) => (key === 'community' ? { ...f, community: value, province: '' } : { ...f, province: value }))
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['tenders', companyId, params.toString()],
@@ -82,6 +113,7 @@ export function TendersListPage() {
           className={inputClass} value={filters.budget_min} onChange={set('budget_min')} />
         <input aria-label="Presupuesto máximo" type="number" min="0" placeholder="Presupuesto máximo (€)"
           className={inputClass} value={filters.budget_max} onChange={set('budget_max')} />
+        <TerritorySelects community={filters.community} province={filters.province} onChange={setTerritory} />
         <select aria-label="Orden" className={inputClass} value={filters.ordering} onChange={set('ordering')}>
           <option value="deadline">Plazo: más próximo primero</option>
           <option value="-deadline">Plazo: más lejano primero</option>

@@ -7,10 +7,10 @@ from decimal import Decimal, InvalidOperation
 
 from django.utils import timezone
 
-from apps.territories.models import ContractingAuthority
+from apps.territories.models import AutonomousCommunity, ContractingAuthority, Province
 from apps.tenders.models import Source, Tender, TenderSourceRecord
 
-REQUIRED = ["external_id", "file_number", "title", "authority_name", "status", "submission_deadline"]
+REQUIRED = ["external_id", "file_number", "title", "authority_name", "status"]
 VALID_STATUS = {s for s, _ in Tender.Status.choices}
 TRACKED = ["title", "description", "status", "budget_without_tax", "submission_deadline", "cpv_main"]
 
@@ -22,10 +22,12 @@ def _parse_row(row):
         raise ValueError(f"Faltan campos: {', '.join(missing)}")
     if row["status"] not in VALID_STATUS:
         raise ValueError(f"Estado no válido: {row['status']}")
-    try:
-        deadline = datetime.fromisoformat(row["submission_deadline"])
-    except ValueError:
-        raise ValueError("Fecha límite no válida (use ISO 8601).")
+    deadline = None
+    if row.get("submission_deadline"):
+        try:
+            deadline = datetime.fromisoformat(row["submission_deadline"])
+        except ValueError:
+            raise ValueError("Fecha límite no válida (use ISO 8601).")
     budget = None
     if row.get("budget_without_tax"):
         try:
@@ -39,7 +41,7 @@ def _parse_row(row):
         "description": row.get("description", ""),
         "authority_name": row["authority_name"],
         "status": row["status"],
-        "submission_deadline": deadline if timezone.is_aware(deadline) else timezone.make_aware(deadline),
+        "submission_deadline": (deadline if timezone.is_aware(deadline) else timezone.make_aware(deadline)) if deadline else None,
         "budget_without_tax": budget,
         "cpv_main": row.get("cpv_main", ""),
         "contract_type": row.get("contract_type") or Tender.ContractType.SERVICES,
@@ -59,10 +61,26 @@ def parse_json(text):
     return data
 
 
-def _content_hash(data):
+def _content_hash(data, extra=None):
     keys = TRACKED
-    raw = json.dumps({k: str(data.get(k)) for k in keys}, sort_keys=True)
+    values = {k: str(data.get(k)) for k in keys}
+    if extra:
+        values.update({k: str(v) for k, v in extra.items()})
+    raw = json.dumps(values, sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _territory_from_name(name):
+    """Busca comunidad y provincia por nombre (el feed PLACSP trae el nombre de la zona)."""
+    if not name:
+        return {}
+    community = AutonomousCommunity.objects.filter(name__iexact=name).first()
+    if community:
+        return {"community": community}
+    province = Province.objects.filter(name__iexact=name).select_related("community").first()
+    if province:
+        return {"community": province.community, "province": province}
+    return {}
 
 
 def import_rows(rows, source=Source.CSV):
@@ -77,13 +95,20 @@ def import_rows(rows, source=Source.CSV):
                                               status="error", error=str(exc), raw_payload=row)
             continue
         authority = ContractingAuthority.objects.filter(name=data["authority_name"]).first()
+        if authority is None and source == Source.PLACSP:
+            authority = ContractingAuthority.objects.create(
+                name=data["authority_name"], type=ContractingAuthority.Type.OTHER,
+                contracting_profile_url=row.get("contracting_profile_url", ""),
+            )
         if authority is None:
             msg = f"Órgano no existe: {data['authority_name']}"
             summary["errors"].append({"row": index, "message": msg})
             TenderSourceRecord.objects.create(source=source, external_id=data["external_id"],
                                               status="error", error=msg, raw_payload=row)
             continue
-        new_hash = _content_hash(data)
+        new_hash = _content_hash(data, {"territory_name": row.get("territory_name", "")})
+        territory = _territory_from_name(row.get("territory_name")) or {
+            "community": authority.community, "province": authority.province}
         tender = Tender.objects.filter(source=source, external_id=data["external_id"]).first()
         if tender is None:
             Tender.objects.create(
@@ -92,7 +117,8 @@ def import_rows(rows, source=Source.CSV):
                 status=data["status"], submission_deadline=data["submission_deadline"],
                 budget_without_tax=data["budget_without_tax"], cpv_main=data["cpv_main"],
                 contract_type=data["contract_type"], last_synced_at=timezone.now(),
-                content_hash=new_hash, community=authority.community, province=authority.province,
+                content_hash=new_hash, community=territory.get("community"),
+                province=territory.get("province"),
                 island=authority.island, municipality=authority.municipality, raw_payload=row,
             )
             summary["created"] += 1
@@ -102,6 +128,8 @@ def import_rows(rows, source=Source.CSV):
             for field in ["title", "description", "status", "submission_deadline", "budget_without_tax", "cpv_main"]:
                 setattr(tender, field, data[field])
             tender.authority = authority
+            tender.community = territory.get("community")
+            tender.province = territory.get("province")
             tender.content_hash = new_hash
             tender.last_synced_at = timezone.now()
             tender.raw_payload = row
