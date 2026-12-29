@@ -7,6 +7,16 @@ import { buttonClass } from '../auth/AuthPages'
 type Section = { id: number; title: string; content: string; unverified_claims: string[] }
 type Memory = { id: number; sections: Section[] }
 
+// Descarga un archivo de la API con el token. Un enlace directo no envía el token.
+async function download(url: string, filename: string) {
+  const res = await api.get(url, { responseType: 'blob' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(res.data)
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
+
 // Memoria técnica de un análisis: una sección por criterio. Las frases sin verificar se marcan.
 export function MemoryPage() {
   const { analysisId } = useParams()
@@ -14,12 +24,25 @@ export function MemoryPage() {
     queryKey: ['memory', analysisId],
     queryFn: async () => (await api.get<Memory>(`/analyses/${analysisId}/memory/`)).data,
   })
+  const [exportError, setExportError] = useState('')
   if (error) return <p role="alert" className="text-red-700">{errorMessage(error)}</p>
   if (!memory) return <p>Cargando…</p>
+  const exportFile = (ext: 'pdf' | 'docx') => {
+    setExportError('')
+    download(`/analyses/${analysisId}/memory/export.${ext}`, `memoria-tecnica-${analysisId}.${ext}`)
+      .catch((err) => setExportError(errorMessage(err)))
+  }
   return (
     <article className="max-w-3xl space-y-6">
       <Link to={`/app/analisis/${analysisId}`} className="text-sm underline">← Volver al análisis</Link>
-      <h1 className="text-2xl font-semibold">Memoria técnica</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Memoria técnica</h1>
+        <div className="flex gap-2">
+          <button className={buttonClass} onClick={() => exportFile('docx')}>Descargar Word</button>
+          <button className={buttonClass} onClick={() => exportFile('pdf')}>Descargar PDF</button>
+        </div>
+      </div>
+      {exportError && <p role="alert" className="text-sm text-red-700">{exportError}</p>}
       <p className="text-sm text-slate-600">Texto de demo. No se ha usado IA real.</p>
       {memory.sections.map((s) => (
         <SectionEditor key={s.id} analysisId={analysisId!} section={s} />

@@ -5,7 +5,7 @@ from .models import Company, CompanyMembership
 PROFILE_FIELDS = [
     "id", "name", "legal_name", "tax_id", "website", "contact_email", "phone", "address",
     "community", "province", "island", "municipality", "founded_year", "employees",
-    "annual_revenue_range", "description", "sectors", "services", "products",
+    "annual_revenue_range", "description", "profile_summary", "sectors", "services", "products",
     "positive_keywords", "negative_keywords", "cpv_codes", "territories", "max_travel_km",
     "excluded_authorities", "budget_min", "budget_max", "certifications", "resources",
     "experience", "preferred_contract_types", "min_days_to_prepare", "alert_frequency",

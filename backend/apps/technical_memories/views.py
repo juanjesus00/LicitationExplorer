@@ -1,3 +1,7 @@
+import io
+
+from django.http import HttpResponse
+from docx import Document
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -8,6 +12,7 @@ from apps.analysis.models import TenderAnalysis
 from apps.companies.permissions import can_edit_company, user_company_ids
 
 from .models import MemorySection, MemoryVersion, TechnicalMemory
+from .pdf import build_pdf
 from .services import check_claims, ensure_memory, save_content
 
 
@@ -87,6 +92,36 @@ class TechnicalMemoryViewSet(viewsets.ViewSet):
         save_content(section, content, request.user)
         check_claims(section, analysis.company)
         return Response(MemorySectionSerializer(section).data)
+
+    @action(detail=False, methods=["get"], url_path="export.pdf")
+    def export_pdf(self, request, analysis_pk=None):
+        """Descarga la memoria técnica completa en PDF (texto)."""
+        analysis = self._analysis(request, analysis_pk)
+        memory = ensure_memory(analysis)
+        sections = [(s.title, s.content) for s in memory.sections.all()]
+        data = build_pdf(memory.title or f"Memoria técnica: {analysis.tender.title}", sections)
+        response = HttpResponse(data, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="memoria-tecnica-{analysis.id}.pdf"'
+        return response
+
+    @action(detail=False, methods=["get"], url_path="export.docx")
+    def export_docx(self, request, analysis_pk=None):
+        """Descarga la memoria técnica completa en formato Word (.docx)."""
+        analysis = self._analysis(request, analysis_pk)
+        memory = ensure_memory(analysis)
+        doc = Document()
+        doc.add_heading(memory.title or f"Memoria técnica: {analysis.tender.title}", level=0)
+        for section in memory.sections.all():
+            doc.add_heading(section.title, level=1)
+            doc.add_paragraph(section.content or "(Sin contenido)")
+        buf = io.BytesIO()
+        doc.save(buf)
+        response = HttpResponse(
+            buf.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        response["Content-Disposition"] = f'attachment; filename="memoria-tecnica-{analysis.id}.docx"'
+        return response
 
     @action(detail=False, methods=["get"], url_path=r"sections/(?P<section_pk>\d+)/versions")
     def versions(self, request, analysis_pk=None, section_pk=None):

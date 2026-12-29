@@ -1,3 +1,7 @@
+import csv
+import io
+
+from django.http import HttpResponse
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -101,6 +105,26 @@ class TenderAnalysisViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
             "Revise el pliego original antes de presentar la oferta."
         )
         return Response({"provider": analysis.provider, "demo": True, "summary": text})
+
+    @action(detail=True, methods=["get"], url_path="matrix.csv", url_name="matrix-csv")
+    def matrix_csv(self, request, pk=None):
+        """Exporta la matriz de cumplimiento a CSV (separador ;, UTF-8 con BOM para Excel)."""
+        analysis = self.get_object()
+        out = io.StringIO()
+        writer = csv.writer(out, delimiter=";")
+        writer.writerow(["Tipo", "Referencia", "Texto", "Cobertura", "Documento de evidencia", "Notas"])
+        for item in analysis.items.select_related("requirement", "criterion", "evidence"):
+            if item.requirement:
+                kind, ref, text = "Requisito", item.requirement.source_reference, item.requirement.text
+            else:
+                kind, ref, text = "Criterio", item.criterion.source_reference, item.criterion.name
+            writer.writerow([
+                kind, ref, text, item.get_coverage_display(),
+                item.evidence.title if item.evidence else "", item.notes,
+            ])
+        response = HttpResponse("\ufeff" + out.getvalue(), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="matriz-analisis-{analysis.id}.csv"'
+        return response
 
     @action(detail=True, methods=["get", "post"], url_path="tasks", url_name="tasks")
     def task_list(self, request, pk=None):

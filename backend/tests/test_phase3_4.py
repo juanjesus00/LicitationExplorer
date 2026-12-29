@@ -85,6 +85,14 @@ def test_recalculate_stores_matches_for_open_tenders(company_with_user):
 
 
 @pytest.mark.django_db
+def test_recalculate_accepts_plain_text_territories(company_with_user):
+    company, _ = company_with_user
+    company.territories = ["Canarias, Las Palmas", {"scope": "community", "value": 1, "priority": 1}]
+    company.save()
+    assert recalculate(company) > 0
+
+
+@pytest.mark.django_db
 def test_recommendations_endpoint_and_company_isolation(company_with_user):
     company, user = company_with_user
     recalculate(company)

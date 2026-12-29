@@ -27,6 +27,7 @@ class Company(models.Model):
     employees = models.PositiveIntegerField(null=True, blank=True)
     annual_revenue_range = models.CharField(max_length=80, blank=True)
     description = models.TextField(blank=True)
+    profile_summary = models.TextField(blank=True, help_text="Resumen subido por el usuario para el radar.")
 
     # Actividad
     sectors = models.JSONField(default=list, blank=True)

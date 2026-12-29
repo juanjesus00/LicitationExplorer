@@ -6,7 +6,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.conf import settings
+from rest_framework.parsers import FormParser, MultiPartParser
+
 from apps.audit.services import audit
+
+from .summary import analyze, extract_text
 
 from .models import Company, CompanyMembership, CompanyRole
 from .permissions import can_edit_company, membership_for, user_company_ids
@@ -73,6 +78,33 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
         company.onboarding_step = max(company.onboarding_step, min(step_no + 1, ONBOARDING_STEPS))
         company.save(update_fields=["onboarding_step"])
         return Response(CompanySerializer(company).data)
+
+    @action(detail=True, methods=["post"], url_path="profile-summary",
+            parser_classes=[MultiPartParser, FormParser])
+    def profile_summary(self, request, pk=None):
+        """Lee un resumen subido (.txt, .pdf, .docx). Devuelve lo que propone para el perfil.
+        No guarda nada: el usuario confirma con PATCH en el perfil."""
+        company = self.get_object()
+        if not can_edit_company(request.user, company):
+            raise PermissionDenied("Sin permiso para editar esta empresa.")
+        f = request.FILES.get("file")
+        if f is None:
+            return Response({"error": {"code": "no_file", "message": "Falta el archivo.", "details": None}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if f.size > settings.MAX_UPLOAD_MB * 1024 * 1024:
+            return Response({"error": {"code": "too_big", "message": "El archivo es demasiado grande.",
+                                       "details": None}}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            text = extract_text(f.name, f.read())
+        except ValueError as exc:
+            return Response({"error": {"code": "bad_format", "message": str(exc), "details": None}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return Response({"error": {"code": "unreadable", "message": "No se pudo leer el archivo.",
+                                       "details": None}}, status=status.HTTP_400_BAD_REQUEST)
+        result = analyze(text)
+        result["summary_text"] = text[:20000]
+        return Response(result)
 
     @action(detail=True, methods=["post"])
     def onboarding(self, request, pk=None):

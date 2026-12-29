@@ -11,24 +11,30 @@ import { Field, buttonClass, inputClass } from '../auth/AuthPages'
 type Company = Record<string, unknown> & { id: number; onboarding_step: number; onboarding_completed: boolean }
 
 // Campos de cada paso del asistente de inicio. Solo se envían estos campos.
-const STEPS: { title: string; fields: { name: string; label: string }[] }[] = [
-  { title: 'Datos básicos', fields: [
+type StepField = { name: string; label: string; hint?: string }
+
+// Cada paso explica para qué sirve. Así el usuario sabe por qué se piden los datos.
+const STEPS: { title: string; why: string; fields: StepField[] }[] = [
+  { title: 'Datos básicos', why: 'Estos datos identifican a tu empresa en el portal y en tus documentos.', fields: [
     { name: 'name', label: 'Nombre comercial' }, { name: 'tax_id', label: 'NIF / CIF' },
     { name: 'contact_email', label: 'Email de contacto' }, { name: 'phone', label: 'Teléfono' }] },
-  { title: 'Actividad', fields: [
-    { name: 'description', label: 'Descripción de la empresa' }, { name: 'sectors', label: 'Sectores (separados por comas)' }] },
-  { title: 'Servicios y CPV', fields: [
-    { name: 'services', label: 'Servicios (separados por comas)' }, { name: 'cpv_codes', label: 'Códigos CPV (separados por comas)' }] },
-  { title: 'Territorio', fields: [
-    { name: 'territories', label: 'Territorios (separados por comas)' }, { name: 'max_travel_km', label: 'Distancia máxima (km)' }] },
-  { title: 'Capacidad', fields: [
+  { title: 'Actividad', why: 'Describe qué hace tu empresa. El radar usa esta información para encontrar licitaciones afines.', fields: [
+    { name: 'description', label: 'Descripción de la empresa' },
+    { name: 'sectors', label: 'Sectores (separados por comas)', hint: 'Ejemplo: limpieza, informática, obras' }] },
+  { title: 'Servicios y CPV', why: 'Los códigos CPV son la clasificación oficial de los contratos. Cuantos más coincidan, mejor encaje.', fields: [
+    { name: 'services', label: 'Servicios (separados por comas)' },
+    { name: 'cpv_codes', label: 'Códigos CPV (separados por comas)', hint: 'Ejemplo: 45000000-7, 72000000-5' }] },
+  { title: 'Territorio', why: 'Indica dónde puedes trabajar. Las licitaciones de tu zona suben en el ranking.', fields: [
+    { name: 'territories', label: 'Territorios (separados por comas)', hint: 'Ejemplo: Canarias, Las Palmas' },
+    { name: 'max_travel_km', label: 'Distancia máxima (km)' }] },
+  { title: 'Capacidad', why: 'El importe de los contratos que puedes asumir. Así se evitan licitaciones demasiado grandes o pequeñas.', fields: [
     { name: 'budget_min', label: 'Presupuesto mínimo (€)' }, { name: 'budget_max', label: 'Presupuesto máximo (€)' },
     { name: 'employees', label: 'Número de empleados' }] },
-  { title: 'Preferencias', fields: [
-    { name: 'preferred_contract_types', label: 'Tipos de contrato (separados por comas)' },
-    { name: 'alert_frequency', label: 'Frecuencia de alertas (daily, weekly)' }] },
-  { title: 'Certificaciones', fields: [
-    { name: 'certifications', label: 'Certificaciones (separadas por comas)' }] },
+  { title: 'Preferencias', why: 'Tus preferencias de contrato y de avisos. Puedes cambiarlas más adelante.', fields: [
+    { name: 'preferred_contract_types', label: 'Tipos de contrato (separados por comas)', hint: 'Ejemplo: servicios, suministros' },
+    { name: 'alert_frequency', label: 'Frecuencia de alertas (daily, weekly)', hint: 'Escriba daily (diaria) o weekly (semanal)' }] },
+  { title: 'Certificaciones', why: 'Las certificaciones suelen ser requisito en los pliegos. Indicarlas evita falsos encajes.', fields: [
+    { name: 'certifications', label: 'Certificaciones (separadas por comas)', hint: 'Ejemplo: ISO 9001, ISO 14001' }] },
 ]
 
 // Convierte texto "a, b" en lista. Los números se dejan como texto para el backend.
@@ -80,14 +86,39 @@ export function OnboardingPage() {
   }
   if (!company) return <p>Cargando…</p>
 
+  const percent = Math.round(((step - 1) / STEPS.length) * 100)
+
   return (
     <section className="max-w-xl">
       <h1 className="mb-2 text-2xl font-semibold">Configurar la empresa</h1>
-      <p className="mb-4 text-sm text-slate-600">Paso {step} de {STEPS.length}: {current.title}</p>
+
+      <div className="mb-6" aria-label={`Progreso: paso ${step} de ${STEPS.length}`}>
+        <div className="mb-2 flex justify-between text-xs text-slate-500">
+          {STEPS.map((s, i) => (
+            <span key={s.title} className={`flex flex-col items-center gap-1 ${i + 1 <= step ? 'text-emerald-800' : ''}`}>
+              <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold transition-all duration-500 ${
+                i + 1 < step ? 'bg-emerald-700 text-white' : i + 1 === step ? 'scale-110 bg-emerald-800 text-white ring-4 ring-emerald-200' : 'bg-slate-200 text-slate-600'
+              }`}>
+                {i + 1 < step ? '✔' : i + 1}
+              </span>
+            </span>
+          ))}
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+          <div className="h-full rounded-full bg-emerald-700 transition-all duration-700 ease-out" style={{ width: `${percent}%` }} />
+        </div>
+      </div>
+
+      <div key={step} className="mb-4 animate-[fadeIn_400ms_ease-out] rounded-md border border-emerald-200 bg-emerald-50 p-4">
+        <p className="text-sm font-semibold text-emerald-900">Paso {step} de {STEPS.length}: {current.title}</p>
+        <p className="mt-1 text-sm text-emerald-900/80">{current.why}</p>
+      </div>
+
       <form onSubmit={handleSubmit((v) => save.mutate(v as Record<string, string>))} className="space-y-4" noValidate>
         {current.fields.map((f) => (
           <Field key={f.name} label={f.label} id={f.name}>
             <input id={f.name} className={inputClass} {...register(f.name)} />
+            {f.hint && <p className="mt-1 text-xs text-slate-500">{f.hint}</p>}
           </Field>
         ))}
         {error && <p role="alert" className="text-red-700">{error}</p>}
@@ -99,10 +130,46 @@ export function OnboardingPage() {
   )
 }
 
+// Campos del perfil que se editan en la página, agrupados por bloque.
+const PROFILE_GROUPS: { title: string; fields: StepField[] }[] = [
+  { title: 'Datos básicos', fields: [
+    { name: 'name', label: 'Nombre comercial' }, { name: 'legal_name', label: 'Razón social' },
+    { name: 'tax_id', label: 'NIF / CIF' }, { name: 'website', label: 'Web' },
+    { name: 'contact_email', label: 'Email de contacto' }, { name: 'phone', label: 'Teléfono' },
+    { name: 'address', label: 'Dirección' }, { name: 'community', label: 'Comunidad autónoma' },
+    { name: 'province', label: 'Provincia' }, { name: 'island', label: 'Isla' },
+    { name: 'municipality', label: 'Municipio' }, { name: 'founded_year', label: 'Año de constitución' },
+    { name: 'employees', label: 'Número de empleados' }, { name: 'annual_revenue_range', label: 'Facturación anual (rango)' },
+    { name: 'description', label: 'Descripción' }] },
+  { title: 'Actividad y CPV', fields: [
+    { name: 'sectors', label: 'Sectores', hint: 'Separados por comas' }, { name: 'services', label: 'Servicios', hint: 'Separados por comas' },
+    { name: 'products', label: 'Productos', hint: 'Separados por comas' },
+    { name: 'positive_keywords', label: 'Palabras clave positivas', hint: 'Separadas por comas' },
+    { name: 'negative_keywords', label: 'Palabras clave negativas', hint: 'Actividades que no realiza' },
+    { name: 'cpv_codes', label: 'Códigos CPV', hint: 'Ejemplo: 45000000-7, 72000000-5' }] },
+  { title: 'Territorio y capacidad', fields: [
+    { name: 'max_travel_km', label: 'Distancia máxima (km)' }, { name: 'budget_min', label: 'Presupuesto mínimo (€)' },
+    { name: 'budget_max', label: 'Presupuesto máximo (€)' }, { name: 'certifications', label: 'Certificaciones', hint: 'Separadas por comas' }] },
+  { title: 'Preferencias', fields: [
+    { name: 'preferred_contract_types', label: 'Tipos de contrato', hint: 'Separados por comas' },
+    { name: 'min_days_to_prepare', label: 'Días mínimos para preparar una oferta' },
+    { name: 'alert_frequency', label: 'Frecuencia de alertas', hint: 'daily (diaria) o weekly (semanal)' }] },
+]
+const LIST_FIELDS = ['sectors', 'services', 'products', 'positive_keywords', 'negative_keywords', 'cpv_codes', 'certifications', 'preferred_contract_types']
+
+// Lista del perfil a texto para el formulario.
+function asText(v: unknown): string {
+  return Array.isArray(v) ? v.join(', ') : String(v ?? '')
+}
+
+type Summary = { sectors: string[]; positive_keywords: string[]; cpv_codes: string[]; words: number; summary_text: string }
+
 export function CompanyProfilePage() {
   const qc = useQueryClient()
   const companyId = useSession((s) => s.companyId)
   const [message, setMessage] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [proposal, setProposal] = useState<Summary | null>(null)
   const { data: company } = useQuery({
     queryKey: ['company', companyId],
     enabled: companyId !== null,
@@ -113,16 +180,59 @@ export function CompanyProfilePage() {
     enabled: companyId !== null,
     queryFn: async () => (await api.get(`/companies/${companyId}/profile-completeness/`)).data,
   })
-  const schema = z.object({ name: z.string().min(2, 'Escriba el nombre'), contact_email: z.string().email('Email no válido') })
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
-    resolver: zodResolver(schema),
-    values: { name: String(company?.name ?? ''), contact_email: String(company?.contact_email ?? '') },
+  const schema = z.object({ name: z.string().min(2, 'Escriba el nombre'), contact_email: z.string().email('Email no válido').or(z.literal('')) })
+  const values = {
+    ...Object.fromEntries(PROFILE_GROUPS.flatMap((g) => g.fields).map((f) => [f.name, asText(company?.[f.name])])),
+    name: asText(company?.name),
+    contact_email: asText(company?.contact_email),
+  }
+  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<Record<string, string>>({
+    resolver: zodResolver(schema) as never,
+    values,
   })
 
   const update = useMutation({
-    mutationFn: (values: Record<string, string>) => api.patch(`/companies/${companyId}/`, values),
+    mutationFn: (vals: Record<string, string>) => {
+      const payload: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(vals)) {
+        payload[k] = LIST_FIELDS.includes(k) ? v.split(',').map((s) => s.trim()).filter(Boolean) : v === '' ? null : v
+      }
+      return api.patch(`/companies/${companyId}/`, payload)
+    },
     onSuccess: () => {
       setMessage('Datos guardados.')
+      qc.invalidateQueries({ queryKey: ['company', companyId] })
+      qc.invalidateQueries({ queryKey: ['completeness', companyId] })
+    },
+    onError: (err) => setMessage(errorMessage(err)),
+  })
+
+  const upload = useMutation({
+    mutationFn: async (f: File) => {
+      const body = new FormData()
+      body.append('file', f)
+      return (await api.post<Summary>(`/companies/${companyId}/profile-summary/`, body)).data
+    },
+    onSuccess: (data) => { setProposal(data); setMessage('') },
+    onError: (err) => { setProposal(null); setMessage(errorMessage(err)) },
+  })
+
+  // Aplica la propuesta: guarda el resumen y añade lo detectado sin borrar lo que ya había.
+  const applyProposal = useMutation({
+    mutationFn: async (s: Summary) => {
+      const merge = (old: unknown, add: string[]) => Array.from(new Set([...(Array.isArray(old) ? old : []), ...add]))
+      const payload = {
+        profile_summary: s.summary_text,
+        sectors: merge(company?.sectors, s.sectors),
+        positive_keywords: merge(company?.positive_keywords, s.positive_keywords),
+        cpv_codes: merge(company?.cpv_codes, s.cpv_codes),
+      }
+      return api.patch(`/companies/${companyId}/`, payload)
+    },
+    onSuccess: () => {
+      setProposal(null)
+      setFile(null)
+      setMessage('Resumen aplicado. El radar se recalculará.')
       qc.invalidateQueries({ queryKey: ['company', companyId] })
       qc.invalidateQueries({ queryKey: ['completeness', companyId] })
     },
@@ -132,28 +242,80 @@ export function CompanyProfilePage() {
   if (companyId === null) return <p>Seleccione una empresa.</p>
   if (!company) return <p>Cargando…</p>
 
+  const percent = completeness?.percent ?? 0
+
   return (
-    <section className="max-w-xl space-y-6">
-      <h1 className="text-2xl font-semibold">Perfil de empresa</h1>
-      {completeness && (
+    <section className="mx-auto max-w-4xl space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="mb-2 font-medium">Completado: {completeness.percent}%</p>
-          <ul className="space-y-1 text-sm">
-            {completeness.items.map((i: { label: string; done: boolean }) => (
-              <li key={i.label}>{i.done ? '✔' : '✘'} {i.label}</li>
-            ))}
-          </ul>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Perfil de empresa</h1>
+          <p className="mt-1 text-sm text-slate-500">Estos datos guían el radar. Cuanto más completos, mejores resultados.</p>
         </div>
+        <div className="w-48">
+          <div className="mb-1 flex justify-between text-xs font-medium text-slate-600"><span>Completado</span><span>{percent}%</span></div>
+          <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 transition-all duration-700" style={{ width: `${percent}%` }} />
+          </div>
+        </div>
+      </header>
+
+      {completeness && (
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {completeness.items.map((i: { label: string; done: boolean }) => (
+            <li key={i.label} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${i.done ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-white text-slate-500'}`}>
+              <span className={`flex h-5 w-5 items-center justify-center rounded-full text-xs ${i.done ? 'bg-emerald-600 text-white' : 'bg-slate-200'}`}>{i.done ? '✔' : ''}</span>
+              {i.label}
+            </li>
+          ))}
+        </ul>
       )}
-      <form onSubmit={handleSubmit((v) => update.mutate(v as Record<string, string>))} className="space-y-4" noValidate>
-        <Field label="Nombre comercial" id="name" error={errors.name?.message as string}>
-          <input id="name" className={inputClass} {...register('name')} />
-        </Field>
-        <Field label="Email de contacto" id="contact_email" error={errors.contact_email?.message as string}>
-          <input id="contact_email" className={inputClass} {...register('contact_email')} />
-        </Field>
-        {message && <p role="status" className="text-sm">{message}</p>}
-        <button type="submit" disabled={isSubmitting} className={buttonClass}>Guardar</button>
+
+      <div className="rounded-xl border border-dashed border-emerald-300 bg-white p-5">
+        <h2 className="text-lg font-semibold text-slate-900">Subir resumen de la empresa</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Suba un archivo (.txt, .pdf o .docx) con la presentación de su empresa. El sistema busca sectores, palabras clave y códigos CPV. Usted revisa la propuesta antes de guardarla.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <input type="file" accept=".txt,.pdf,.docx" aria-label="Archivo de resumen"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" />
+          <button type="button" disabled={!file || upload.isPending} onClick={() => file && upload.mutate(file)} className={buttonClass}>
+            {upload.isPending ? 'Analizando…' : 'Analizar resumen'}
+          </button>
+        </div>
+        {proposal && (
+          <div className="mt-4 animate-[fadeIn_400ms_ease-out] rounded-lg bg-emerald-50 p-4">
+            <p className="text-sm font-semibold text-emerald-900">Propuesta ({proposal.words} palabras leídas)</p>
+            <dl className="mt-2 space-y-1 text-sm text-emerald-900">
+              <div><dt className="inline font-medium">Sectores: </dt><dd className="inline">{proposal.sectors.join(', ') || 'ninguno'}</dd></div>
+              <div><dt className="inline font-medium">Palabras clave: </dt><dd className="inline">{proposal.positive_keywords.join(', ') || 'ninguna'}</dd></div>
+              <div><dt className="inline font-medium">CPV: </dt><dd className="inline">{proposal.cpv_codes.join(', ') || 'ninguno'}</dd></div>
+            </dl>
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={() => applyProposal.mutate(proposal)} disabled={applyProposal.isPending} className={buttonClass}>Aplicar al perfil</button>
+              <button type="button" onClick={() => setProposal(null)} className="rounded-md px-3 py-2 text-sm text-slate-600 hover:bg-white">Descartar</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <form onSubmit={handleSubmit((v) => update.mutate(v as Record<string, string>))} className="space-y-6" noValidate>
+        {PROFILE_GROUPS.map((g) => (
+          <fieldset key={g.title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <legend className="px-1 text-base font-semibold text-slate-900">{g.title}</legend>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {g.fields.map((f) => (
+                <Field key={f.name} label={f.label} id={f.name} error={(errors as Record<string, { message?: string } | undefined>)[f.name]?.message}>
+                  <input id={f.name} className={inputClass} {...register(f.name)} />
+                  {f.hint && <p className="mt-1 text-xs text-slate-500">{f.hint}</p>}
+                </Field>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        <div className="flex items-center gap-3">
+          <button type="submit" disabled={isSubmitting || update.isPending} className={buttonClass}>Guardar cambios</button>
+          {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
+        </div>
       </form>
     </section>
   )

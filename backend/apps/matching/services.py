@@ -18,7 +18,9 @@ FEEDBACK_ADJUST = {
 
 
 def company_profile(company: Company) -> CompanyProfile:
-    territories = list(company.territories or [])
+    # El perfil guarda texto libre ("Canarias, Madrid") y a veces cadenas sueltas.
+    # El motor solo entiende {scope, value, priority}; lo demás se ignora.
+    territories = [t for t in (company.territories or []) if isinstance(t, dict)]
     return CompanyProfile(
         sectors=company.sectors,
         services=company.services,

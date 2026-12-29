@@ -1,0 +1,84 @@
+# Producción en Dokploy. Dokploy pone HTTPS y el dominio delante del servicio "web".
+# Variables obligatorias en Dokploy: DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS,
+# POSTGRES_PASSWORD. Las demás están en .env.example.
+name: licitaradar-prod
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  environment:
+    DJANGO_DEBUG: "false"
+    DJANGO_SETTINGS_MODULE: config.settings.production
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Defina DJANGO_SECRET_KEY}
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Defina DJANGO_ALLOWED_HOSTS}
+    DATABASE_URL: postgres://licita:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@db:5432/licitaradar
+    REDIS_URL: redis://redis:6379/0
+    CELERY_TASK_ALWAYS_EAGER: "false"
+    AI_PROVIDER: ${AI_PROVIDER:-mock}
+    AI_API_KEY: ${AI_API_KEY:-}
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  web:
+    <<: *backend
+    # Aplica migraciones al arrancar (RUN_MIGRATIONS=true por defecto).
+    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--access-logfile", "-"]
+    expose:
+      - "8000"
+    volumes:
+      - media:/app/media
+
+  worker:
+    <<: *backend
+    # Ejecuta las tareas de importación (ingestion.import_tenders).
+    # No aplica migraciones: lo hace "web".
+    environment:
+      RUN_MIGRATIONS: "false"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Defina DJANGO_SECRET_KEY}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Defina DJANGO_ALLOWED_HOSTS}
+      DATABASE_URL: postgres://licita:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@db:5432/licitaradar
+      REDIS_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "false"
+      DJANGO_DEBUG: "false"
+      DJANGO_SETTINGS_MODULE: config.settings.production
+    command: ["celery", "-A", "config", "worker", "-l", "info", "--concurrency", "2"]
+    volumes:
+      - media:/app/media
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: licitaradar
+      POSTGRES_USER: licita
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U licita -d licitaradar"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:
+  media:

@@ -93,6 +93,35 @@ def test_memory_sections_versions_and_claim_check(setup_user):
     assert unverified, "Las cifras y certificaciones deben marcarse"
 
 
+@pytest.mark.django_db
+def test_matrix_csv_and_memory_docx_export(setup_user):
+    import io
+    from docx import Document
+    company, user, tender = setup_user
+    c = client_for(user, company)
+    analysis_id = c.post("/api/v1/analyses/", {"tender": tender.id}, format="json").json()["id"]
+
+    csv_res = c.get(f"/api/v1/analyses/{analysis_id}/matrix.csv/")
+    assert csv_res.status_code == 200
+    assert csv_res["Content-Type"].startswith("text/csv")
+    body = csv_res.content.decode("utf-8-sig")
+    assert body.splitlines()[0].startswith("Tipo;Referencia;Texto")
+    assert "ISO 9001" in body
+    assert "Requisito" in body and "Criterio" in body
+
+    docx_res = c.get(f"/api/v1/analyses/{analysis_id}/memory/export.docx")
+    assert docx_res.status_code == 200
+    doc = Document(io.BytesIO(docx_res.content))
+    texts = [p.text for p in doc.paragraphs]
+    assert any("Oferta técnica" in t for t in texts)
+
+    pdf_res = c.get(f"/api/v1/analyses/{analysis_id}/memory/export.pdf")
+    assert pdf_res.status_code == 200
+    assert pdf_res["Content-Type"] == "application/pdf"
+    assert pdf_res.content.startswith(b"%PDF-")
+    assert pdf_res.content.rstrip().endswith(b"%%EOF")
+
+
 def test_claims_pick_numbers_and_certificates():
     found = claims_to_check("Tenemos 10 vehículos. Somos un equipo de calidad. Certificado ISO 9001.")
     assert any("10" in f for f in found)
