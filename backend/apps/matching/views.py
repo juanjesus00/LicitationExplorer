@@ -34,7 +34,13 @@ class RecommendationListView(generics.ListAPIView):
         qs = (TenderMatch.objects.filter(company=company, tender__status__in=RADAR_STATUSES,
                                          tender__source__in=REAL_SOURCES)
               .select_related("tender", "tender__authority").order_by("-total", "id"))
-        for param, field in (("community", "tender__community_id"), ("province", "tender__province_id")):
+        territory_params = (
+            ("community", "tender__community_id"),
+            ("province", "tender__province_id"),
+            ("island", "tender__island_id"),
+            ("municipality", "tender__municipality_id"),
+        )
+        for param, field in territory_params:
             raw = self.request.query_params.get(param)
             if raw:
                 try:

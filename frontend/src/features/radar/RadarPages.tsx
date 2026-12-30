@@ -60,15 +60,17 @@ export function DashboardPage() {
 export function RecommendationsPage() {
   const qc = useQueryClient()
   const companyId = useSession((s) => s.companyId)
-  const [territory, setTerritory] = useState({ community: '', province: '' })
+  const [territory, setTerritory] = useState({ community: '', island: '', municipality: '' })
   const params = new URLSearchParams(Object.entries(territory).filter(([, v]) => v))
   const { data, isLoading, error } = useQuery({
     queryKey: ['recommendations', companyId, params.toString()],
     enabled: companyId !== null,
     queryFn: async () => (await api.get<{ results?: Match[] } | Match[]>(`/companies/${companyId}/recommendations/?${params}`)).data,
   })
-  const changeTerritory = (key: 'community' | 'province', value: string) =>
-    setTerritory((t) => (key === 'community' ? { community: value, province: '' } : { ...t, province: value }))
+  const changeTerritory = (key: 'community' | 'island' | 'municipality', value: string) =>
+    setTerritory((t) => (key === 'community'
+      ? { community: value, island: '', municipality: '' }
+      : key === 'island' ? { ...t, island: value, municipality: '' } : { ...t, municipality: value }))
   const recalc = useMutation({
     mutationFn: () => api.post(`/companies/${companyId}/recommendations/recalculate/`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['recommendations', companyId] }),
@@ -83,7 +85,7 @@ export function RecommendationsPage() {
         <button className={buttonClass} onClick={() => recalc.mutate()} disabled={recalc.isPending}>Recalcular</button>
       </div>
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <TerritorySelects community={territory.community} province={territory.province} onChange={changeTerritory} />
+        <TerritorySelects community={territory.community} island={territory.island} municipality={territory.municipality} onChange={changeTerritory} />
       </div>
       {isLoading && <p>Cargando…</p>}
       {error && <p role="alert" className="text-red-700">{errorMessage(error)}</p>}

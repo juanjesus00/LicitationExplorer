@@ -87,8 +87,9 @@ class Command(BaseCommand):
             province = parent.province if isinstance(parent, Island) else parent
             island = parent if isinstance(parent, Island) else None
             for mname in names:
+                # Buscar por slug: los municipios del INE pueden diferir en mayúsculas del nombre demo.
                 muni, _ = Municipality.objects.get_or_create(
-                    province=province, name=mname, defaults={"slug": slugify(mname), "island": island})
+                    province=province, slug=slugify(mname), defaults={"name": mname, "island": island})
                 self.munis[mname] = muni
 
     def load_authorities(self):

@@ -119,6 +119,6 @@ frontend/  Aplicación React (features por área, cliente en src/lib/api.ts)
 
 ## Pendiente
 
-- Ingestión desde PLACSP y plataformas autonómicas (solo CSV y JSON).
+- Ingestión desde plataformas autonómicas (PLACSP ya está conectado por su feed Atom; las autonómicas siguen pendientes).
 - Proveedor de IA real (hoy `mock`).
 - Integración de Stripe y almacenamiento S3.

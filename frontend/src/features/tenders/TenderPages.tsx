@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { buttonClass, inputClass } from '../auth/AuthPages'
@@ -40,46 +40,106 @@ type TenderRow = {
 
 const STATUS_LABEL: Record<string, string> = { open: 'Abierta', closing: 'Cierra pronto', closed: 'Cerrada' }
 
-// Selectores de comunidad autónoma y provincia. Al cambiar la comunidad se limpia la provincia.
-export function TerritorySelects({ community, province, onChange }: {
-  community: string; province: string; onChange: (key: 'community' | 'province', value: string) => void
+export type TerritoryValues = { community: string; island: string; municipality: string }
+
+// Minúsculas y sin acentos para comparar nombres de municipio.
+function plain(text: string) {
+  return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+}
+
+// Filtro de territorio:
+// - Canarias: comunidad -> isla -> municipio.
+// - Resto (península, Baleares, Ceuta y Melilla): comunidad -> municipio/ciudad
+//   (selector si hay pocos; buscador con sugerencias si hay muchos).
+// Al cambiar la comunidad se limpian isla y municipio; al cambiar la isla se limpia el municipio.
+export function TerritorySelects({ community, island, municipality, onChange }: {
+  community: string; island: string; municipality: string
+  onChange: (key: 'community' | 'island' | 'municipality', value: string) => void
 }) {
   const { data: communities = [] } = useQuery({
     queryKey: ['territory-communities'],
     queryFn: async () => (await api.get<{ id: number; name: string }[]>('/territories/autonomous-communities/')).data,
   })
-  const { data: provinces = [] } = useQuery({
-    queryKey: ['territory-provinces'],
-    queryFn: async () => (await api.get<{ id: number; name: string; community: number }[]>('/territories/provinces/')).data,
+  const selectedCommunity = communities.find((c) => String(c.id) === community)
+  const isCanarias = selectedCommunity?.name === 'Canarias'
+  const { data: islands = [] } = useQuery({
+    queryKey: ['territory-islands', community],
+    enabled: !!community && isCanarias,
+    queryFn: async () => (await api.get<{ id: number; name: string; province: number }[]>(
+      `/territories/islands/?community=${community}`)).data,
   })
-  const visible = provinces.filter((p) => !community || String(p.community) === community)
+  const muniQuery = new URLSearchParams()
+  if (island) muniQuery.set('island', island)
+  else if (community) muniQuery.set('community', community)
+  const { data: municipalities = [] } = useQuery({
+    queryKey: ['territory-municipalities', muniQuery.toString()],
+    enabled: !!community,
+    queryFn: async () => (await api.get<{ id: number; name: string }[]>(
+      `/territories/municipalities/?${muniQuery}`)).data,
+  })
+  const [cityText, setCityText] = useState('')
+  // Sincronizar el texto del buscador con el municipio seleccionado.
+  useEffect(() => {
+    if (!municipality) { setCityText(''); return }
+    const found = municipalities.find((m) => String(m.id) === municipality)
+    setCityText(found ? found.name : '')
+  }, [municipality, municipalities])
+  const useSelect = municipalities.length > 0 && municipalities.length <= 250
+  const pickCity = (text: string) => {
+    setCityText(text)
+    const match = municipalities.find((m) => plain(m.name) === plain(text))
+    onChange('municipality', match ? String(match.id) : '')
+  }
   return (
-    <>
+    <div className="contents">
       <select aria-label="Comunidad autónoma" className={inputClass} value={community}
         onChange={(e) => onChange('community', e.target.value)}>
         <option value="">Todas las comunidades</option>
         {communities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
-      <select aria-label="Provincia" className={inputClass} value={province}
-        onChange={(e) => onChange('province', e.target.value)}>
-        <option value="">Todas las provincias</option>
-        {visible.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
-    </>
+      {isCanarias && (
+        <select aria-label="Isla" className={inputClass} value={island}
+          onChange={(e) => onChange('island', e.target.value)}>
+          <option value="">Todas las islas</option>
+          {islands.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+        </select>
+      )}
+      {!community ? (
+        <input aria-label="Municipio o ciudad" className={inputClass} disabled
+          placeholder="Elija primero la comunidad" />
+      ) : useSelect ? (
+        <select aria-label="Municipio o ciudad" className={inputClass} value={municipality}
+          onChange={(e) => onChange('municipality', e.target.value)}>
+          <option value="">{isCanarias ? 'Todos los municipios' : 'Todos los municipios/ciudades'}</option>
+          {municipalities.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      ) : (
+        <>
+          <input aria-label="Municipio o ciudad" className={inputClass} list="territory-municipalities-list"
+            placeholder="Buscar municipio o ciudad" value={cityText}
+            onChange={(e) => pickCity(e.target.value)} />
+          <datalist id="territory-municipalities-list">
+            {municipalities.map((m) => <option key={m.id} value={m.name} />)}
+          </datalist>
+        </>
+      )}
+    </div>
   )
 }
 
 export function TendersListPage() {
   const [filters, setFilters] = useState({
-    q: '', community: '', province: '', status: '', deadline: '', budget_min: '', budget_max: '', cpv: '', ordering: 'deadline',
+    q: '', community: '', island: '', municipality: '', status: '', deadline: '', budget_min: '', budget_max: '', cpv: '', ordering: 'deadline',
   })
   const companyId = useSession((s) => s.companyId)
   const params = new URLSearchParams()
   Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, v) })
   const set = (k: keyof typeof filters) => (e: { target: { value: string } }) =>
     setFilters((f) => ({ ...f, [k]: e.target.value }))
-  const setTerritory = (key: 'community' | 'province', value: string) =>
-    setFilters((f) => (key === 'community' ? { ...f, community: value, province: '' } : { ...f, province: value }))
+  const setTerritory = (key: 'community' | 'island' | 'municipality', value: string) =>
+    setFilters((f) => (key === 'community'
+      ? { ...f, community: value, island: '', municipality: '' }
+      : key === 'island' ? { ...f, island: value, municipality: '' } : { ...f, municipality: value }))
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['tenders', companyId, params.toString()],
@@ -113,7 +173,7 @@ export function TendersListPage() {
           className={inputClass} value={filters.budget_min} onChange={set('budget_min')} />
         <input aria-label="Presupuesto máximo" type="number" min="0" placeholder="Presupuesto máximo (€)"
           className={inputClass} value={filters.budget_max} onChange={set('budget_max')} />
-        <TerritorySelects community={filters.community} province={filters.province} onChange={setTerritory} />
+        <TerritorySelects community={filters.community} island={filters.island} municipality={filters.municipality} onChange={setTerritory} />
         <select aria-label="Orden" className={inputClass} value={filters.ordering} onChange={set('ordering')}>
           <option value="deadline">Plazo: más próximo primero</option>
           <option value="-deadline">Plazo: más lejano primero</option>

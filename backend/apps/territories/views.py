@@ -88,8 +88,11 @@ class MunicipalityViewSet(_ReadOnly):
 
     def get_queryset(self):
         qs = Municipality.objects.all()
+        community = _int_param(self.request, "community")
         province = _int_param(self.request, "province")
         island = _int_param(self.request, "island")
+        if community:
+            qs = qs.filter(province__community_id=community)
         if province:
             qs = qs.filter(province_id=province)
         if island:

@@ -119,7 +119,7 @@ function Home() {
         </div>
         <div>
           <h3 className="font-medium">¿De dónde salen las licitaciones?</h3>
-          <p>Hoy se cargan por importación de archivos CSV o JSON. La conexión con PLACSP está pendiente.</p>
+          <p>Se importan del feed Atom de la Plataforma de Contratación del Sector Público (PLACSP), y también se pueden cargar por archivos CSV o JSON.</p>
         </div>
         <div>
           <h3 className="font-medium">¿Mis documentos son públicos?</h3>

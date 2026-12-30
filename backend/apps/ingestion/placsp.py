@@ -58,6 +58,8 @@ def _entry_to_row(entry):
         "cpv_main": _text(project, "cac:RequiredCommodityClassification/cbc:ItemClassificationCode"),
         "contract_type": contract_types.get(type_code, "other"),
         "territory_name": _text(folder, ".//cac:RealizedLocation/cbc:CountrySubentity"),
+        "nuts_code": _text(project, "cac:RealizedLocation/cbc:CountrySubentityCode"),
+        "city_name": _text(project, "cac:RealizedLocation/cac:Address/cbc:CityName"),
     }
     return row
 

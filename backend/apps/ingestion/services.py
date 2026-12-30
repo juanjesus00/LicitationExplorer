@@ -7,8 +7,10 @@ from decimal import Decimal, InvalidOperation
 
 from django.utils import timezone
 
-from apps.territories.models import AutonomousCommunity, ContractingAuthority, Province
+from apps.territories.models import ContractingAuthority
 from apps.tenders.models import Source, Tender, TenderSourceRecord
+
+from .territory import TerritoryIndex, resolve_territory
 
 REQUIRED = ["external_id", "file_number", "title", "authority_name", "status"]
 VALID_STATUS = {s for s, _ in Tender.Status.choices}
@@ -80,21 +82,27 @@ def _content_hash(data, extra=None):
 
 
 def _territory_from_name(name):
-    """Busca comunidad y provincia por nombre (el feed PLACSP trae el nombre de la zona)."""
+    """Busca comunidad, provincia, isla y municipio por nombre (con alias)."""
     if not name:
         return {}
-    community = AutonomousCommunity.objects.filter(name__iexact=name).first()
-    if community:
-        return {"community": community}
-    province = Province.objects.filter(name__iexact=name).select_related("community").first()
-    if province:
-        return {"community": province.community, "province": province}
-    return {}
+    return resolve_territory(territory_name=name)
+
+
+def _fill_authority_territory(authority, territory):
+    """Completa los campos de territorio vacíos del órgano (no pisa los que ya tiene)."""
+    changed = []
+    for field in ("community", "province", "island", "municipality"):
+        if getattr(authority, field + "_id") is None and territory.get(field) is not None:
+            setattr(authority, field, territory[field])
+            changed.append(field)
+    if changed:
+        authority.save(update_fields=changed)
 
 
 def import_rows(rows, source=Source.CSV):
     """Importa filas. Devuelve un resumen con creadas, actualizadas, sin cambios y errores."""
     summary = {"created": 0, "updated": 0, "unchanged": 0, "errors": []}
+    territory_index = TerritoryIndex()
     for index, row in enumerate(rows, start=1):
         try:
             data = _parse_row(row)
@@ -115,9 +123,29 @@ def import_rows(rows, source=Source.CSV):
             TenderSourceRecord.objects.create(source=source, external_id=data["external_id"],
                                               status="error", error=msg, raw_payload=row)
             continue
-        new_hash = _content_hash(data, {"territory_name": row.get("territory_name", "")})
-        territory = _territory_from_name(row.get("territory_name")) or {
-            "community": authority.community, "province": authority.province}
+        territory = resolve_territory(
+            territory_name=row.get("territory_name") or "",
+            nuts_code=row.get("nuts_code") or "",
+            city_name=row.get("city_name") or "",
+            authority_name=data["authority_name"],
+            index=territory_index,
+        )
+        for field in ("community", "province", "island", "municipality"):
+            if territory.get(field) is None and getattr(authority, field + "_id") is not None:
+                territory[field] = getattr(authority, field)
+        authority_territory = resolve_territory(authority_name=data["authority_name"], index=territory_index)
+        _fill_authority_territory(authority, authority_territory)
+        new_hash = _content_hash(data, {
+            "territory_name": row.get("territory_name", ""),
+            "nuts_code": row.get("nuts_code", ""),
+            "city_name": row.get("city_name", ""),
+        })
+        territory_fields = {
+            "community": territory.get("community"),
+            "province": territory.get("province"),
+            "island": territory.get("island"),
+            "municipality": territory.get("municipality"),
+        }
         tender = Tender.objects.filter(source=source, external_id=data["external_id"]).first()
         if tender is None:
             Tender.objects.create(
@@ -127,24 +155,27 @@ def import_rows(rows, source=Source.CSV):
                 budget_without_tax=data["budget_without_tax"], cpv_main=data["cpv_main"],
                 contract_type=data["contract_type"], last_synced_at=timezone.now(),
                 published_at=data["published_at"],
-                content_hash=new_hash, community=territory.get("community"),
-                province=territory.get("province"),
-                island=authority.island, municipality=authority.municipality, raw_payload=row,
+                content_hash=new_hash, raw_payload=row, **territory_fields,
             )
             summary["created"] += 1
-        elif tender.content_hash == new_hash:
-            summary["unchanged"] += 1
         else:
-            for field in ["title", "description", "status", "submission_deadline", "budget_without_tax", "cpv_main"]:
-                setattr(tender, field, data[field])
-            tender.authority = authority
-            tender.published_at = data["published_at"]
-            tender.community = territory.get("community")
-            tender.province = territory.get("province")
-            tender.content_hash = new_hash
-            tender.last_synced_at = timezone.now()
-            tender.raw_payload = row
-            tender.save()
-            summary["updated"] += 1
+            territory_changed = any(
+                getattr(tender, field + "_id") != (obj.id if obj is not None else None)
+                for field, obj in territory_fields.items()
+            )
+            if tender.content_hash == new_hash and not territory_changed:
+                summary["unchanged"] += 1
+            else:
+                for field in ["title", "description", "status", "submission_deadline", "budget_without_tax", "cpv_main"]:
+                    setattr(tender, field, data[field])
+                tender.authority = authority
+                tender.published_at = data["published_at"]
+                for field, obj in territory_fields.items():
+                    setattr(tender, field, obj)
+                tender.content_hash = new_hash
+                tender.last_synced_at = timezone.now()
+                tender.raw_payload = row
+                tender.save()
+                summary["updated"] += 1
         TenderSourceRecord.objects.create(source=source, external_id=data["external_id"], status="ok", raw_payload=row)
     return summary
