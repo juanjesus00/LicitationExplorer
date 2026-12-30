@@ -51,6 +51,21 @@ services:
     volumes:
       - media:/app/media
 
+  beat:
+    <<: *backend
+    # Lanza cada día la importación del feed PLACSP (ingestion.import_placsp).
+    # Debe ser un único proceso: no escalar este servicio a más de 1 réplica.
+    environment:
+      RUN_MIGRATIONS: "false"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Defina DJANGO_SECRET_KEY}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Defina DJANGO_ALLOWED_HOSTS}
+      DATABASE_URL: postgres://licita:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@db:5432/licitaradar
+      REDIS_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "false"
+      DJANGO_DEBUG: "false"
+      DJANGO_SETTINGS_MODULE: config.settings.production
+    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+
   db:
     image: postgres:16-alpine
     restart: unless-stopped

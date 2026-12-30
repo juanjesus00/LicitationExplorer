@@ -53,6 +53,7 @@ def _entry_to_row(entry):
         "authority_name": _text(party, "cac:Party/cac:PartyName/cbc:Name"),
         "status": STATUS_MAP.get(code, "closed"),
         "submission_deadline": f"{deadline_date}T{deadline_time}" if deadline_date else "",
+        "published_at": _text(entry, "atom:updated"),
         "budget_without_tax": _text(project, "cac:BudgetAmount/cbc:TaxExclusiveAmount"),
         "cpv_main": _text(project, "cac:RequiredCommodityClassification/cbc:ItemClassificationCode"),
         "contract_type": contract_types.get(type_code, "other"),

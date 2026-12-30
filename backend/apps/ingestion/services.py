@@ -28,6 +28,14 @@ def _parse_row(row):
             deadline = datetime.fromisoformat(row["submission_deadline"])
         except ValueError:
             raise ValueError("Fecha límite no válida (use ISO 8601).")
+    published = None
+    if row.get("published_at"):
+        try:
+            published = datetime.fromisoformat(row["published_at"])
+        except ValueError:
+            published = None
+    if published and not timezone.is_aware(published):
+        published = timezone.make_aware(published)
     budget = None
     if row.get("budget_without_tax"):
         try:
@@ -45,6 +53,7 @@ def _parse_row(row):
         "budget_without_tax": budget,
         "cpv_main": row.get("cpv_main", ""),
         "contract_type": row.get("contract_type") or Tender.ContractType.SERVICES,
+        "published_at": published,
     }
 
 
@@ -117,6 +126,7 @@ def import_rows(rows, source=Source.CSV):
                 status=data["status"], submission_deadline=data["submission_deadline"],
                 budget_without_tax=data["budget_without_tax"], cpv_main=data["cpv_main"],
                 contract_type=data["contract_type"], last_synced_at=timezone.now(),
+                published_at=data["published_at"],
                 content_hash=new_hash, community=territory.get("community"),
                 province=territory.get("province"),
                 island=authority.island, municipality=authority.municipality, raw_payload=row,
@@ -128,6 +138,7 @@ def import_rows(rows, source=Source.CSV):
             for field in ["title", "description", "status", "submission_deadline", "budget_without_tax", "cpv_main"]:
                 setattr(tender, field, data[field])
             tender.authority = authority
+            tender.published_at = data["published_at"]
             tender.community = territory.get("community")
             tender.province = territory.get("province")
             tender.content_hash = new_hash

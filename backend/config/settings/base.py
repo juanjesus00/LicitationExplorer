@@ -204,6 +204,13 @@ CELERY_RESULT_BACKEND = REDIS_URL
 CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", True)
 CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TIMEZONE = TIME_ZONE
+# Importación diaria del feed PLACSP (requiere un proceso "celery beat").
+CELERY_BEAT_SCHEDULE = {
+    "import-placsp-daily": {
+        "task": "ingestion.import_placsp",
+        "schedule": 60 * 60 * 24,
+    },
+}
 
 # Cabeceras de seguridad (se refuerzan en producción).
 SECURE_CONTENT_TYPE_NOSNIFF = True

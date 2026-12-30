@@ -4,6 +4,16 @@ from django.utils import timezone
 from .models import IngestionRun
 from .services import import_rows, parse_csv, parse_json
 
+PLACSP_PAGES = 5  # cada página tiene ~236 entradas
+
+
+@shared_task(name="ingestion.import_placsp")
+def import_placsp(pages=PLACSP_PAGES):
+    """Importa el feed Atom de PLACSP (tarea diaria de Celery Beat)."""
+    from django.core.management import call_command
+
+    call_command("import_placsp", "--pages", str(pages))
+
 
 @shared_task(name="ingestion.import_tenders")
 def import_tenders(text, fmt, source, started_by_id=None):
