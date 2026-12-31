@@ -50,8 +50,19 @@ api.interceptors.response.use(
 // Convierte el error del backend ({ error: { message } }) en texto.
 export function errorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
-    const data = err.response?.data as { error?: { message?: string }; detail?: string } | undefined
-    return data?.error?.message ?? data?.detail ?? 'Error de conexión con el servidor.'
+    const data = err.response?.data as
+      | { error?: { message?: string }; detail?: string; [k: string]: unknown }
+      | undefined
+    if (data?.error?.message) return data.error.message
+    if (data?.detail) return String(data.detail)
+    // Errores de validación de DRF: { campo: ["mensaje"] }.
+    if (data && typeof data === 'object') {
+      for (const value of Object.values(data)) {
+        if (Array.isArray(value) && typeof value[0] === 'string') return value[0]
+        if (typeof value === 'string') return value
+      }
+    }
+    return 'Error de conexión con el servidor.'
   }
   return 'Ha ocurrido un error.'
 }

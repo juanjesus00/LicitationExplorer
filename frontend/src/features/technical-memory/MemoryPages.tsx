@@ -20,11 +20,21 @@ async function download(url: string, filename: string) {
 // Memoria técnica de un análisis: una sección por criterio. Las frases sin verificar se marcan.
 export function MemoryPage() {
   const { analysisId } = useParams()
+  const qc = useQueryClient()
   const { data: memory, error } = useQuery({
     queryKey: ['memory', analysisId],
     queryFn: async () => (await api.get<Memory>(`/analyses/${analysisId}/memory/`)).data,
   })
   const [exportError, setExportError] = useState('')
+  const [aiMessage, setAiMessage] = useState('')
+  const generate = useMutation({
+    mutationFn: async () => (await api.post<{ provider: string; generated: number }>(`/analyses/${analysisId}/memory/generate/`)).data,
+    onSuccess: (res) => {
+      setAiMessage(`Memoria redactada (${res.generated} secciones, proveedor: ${res.provider}).`)
+      qc.invalidateQueries({ queryKey: ['memory', analysisId] })
+    },
+    onError: (err) => setAiMessage(errorMessage(err)),
+  })
   if (error) return <p role="alert" className="text-red-700">{errorMessage(error)}</p>
   if (!memory) return <p>Cargando…</p>
   const exportFile = (ext: 'pdf' | 'docx') => {
@@ -43,7 +53,13 @@ export function MemoryPage() {
         </div>
       </div>
       {exportError && <p role="alert" className="text-sm text-red-700">{exportError}</p>}
-      <p className="text-sm text-slate-600">Texto de demo. No se ha usado IA real.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <button className={buttonClass} onClick={() => generate.mutate()} disabled={generate.isPending}>
+          {generate.isPending ? 'Redactando…' : 'Redactar con IA'}
+        </button>
+        {aiMessage && <p role="status" className="text-sm text-slate-700">{aiMessage}</p>}
+      </div>
+      <p className="text-sm text-slate-600">La IA usa la información de su empresa. Revise siempre el texto antes de presentarlo.</p>
       {memory.sections.map((s) => (
         <SectionEditor key={s.id} analysisId={analysisId!} section={s} />
       ))}

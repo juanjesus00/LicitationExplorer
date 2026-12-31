@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { Field, buttonClass, inputClass } from '../auth/AuthPages'
@@ -156,13 +156,109 @@ const PROFILE_GROUPS: { title: string; fields: StepField[] }[] = [
     { name: 'alert_frequency', label: 'Frecuencia de alertas', hint: 'daily (diaria) o weekly (semanal)' }] },
 ]
 const LIST_FIELDS = ['sectors', 'services', 'products', 'positive_keywords', 'negative_keywords', 'cpv_codes', 'certifications', 'preferred_contract_types']
+// Campos numéricos que admiten vacío (se envían como null).
+const NULLABLE_NUMBER_FIELDS = ['founded_year', 'employees', 'max_travel_km', 'budget_min', 'budget_max']
+// Campos numéricos o cerrados que no admiten vacío (si están vacíos, no se envían).
+const REQUIRED_NUMBER_FIELDS = ['min_days_to_prepare', 'alert_frequency']
 
 // Lista del perfil a texto para el formulario.
 function asText(v: unknown): string {
   return Array.isArray(v) ? v.join(', ') : String(v ?? '')
 }
 
-type Summary = { sectors: string[]; positive_keywords: string[]; cpv_codes: string[]; words: number; summary_text: string }
+type Summary = { sectors: string[]; positive_keywords: string[]; cpv_codes: string[]; words: number; summary_text: string; provider?: string }
+
+type AiConfig = {
+  provider: string
+  base_url: string
+  model: string
+  has_api_key: boolean
+  mcp_url: string
+  default_base_urls?: Record<string, string>
+  global_provider?: string
+  global_configured?: boolean
+}
+
+// Configuración de la IA propia de la empresa: OpenAI, Google AI, Anthropic o conexión MCP.
+function AiConfigPanel({ companyId }: { companyId: number }) {
+  const qc = useQueryClient()
+  const [provider, setProvider] = useState('inherit')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [message, setMessage] = useState('')
+  const { data } = useQuery({
+    queryKey: ['ai-config', companyId],
+    queryFn: async () => (await api.get<AiConfig>(`/companies/${companyId}/ai-config/`)).data,
+  })
+  useEffect(() => {
+    if (!data) return
+    setProvider(data.provider)
+    setBaseUrl(data.base_url)
+    setModel(data.model)
+  }, [data])
+  const save = useMutation({
+    mutationFn: async () => (await api.put<AiConfig>(`/companies/${companyId}/ai-config/`, {
+      provider, base_url: baseUrl, model, api_key: apiKey,
+    })).data,
+    onSuccess: (res) => {
+      setApiKey('')
+      setMessage('Configuración de IA guardada.')
+      qc.invalidateQueries({ queryKey: ['ai-config', companyId] })
+      if (res.mcp_url) setMessage('Configuración de IA guardada. Endpoint MCP listo.')
+    },
+    onError: (err) => setMessage(errorMessage(err)),
+  })
+  if (!data) return null
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h2 className="text-lg font-semibold text-slate-900">IA propia (opcional)</h2>
+      <p className="mt-1 text-sm text-slate-600">
+        Use su propia IA con OpenAI, Google AI (Gemini) o Anthropic, o conecte su asistente por MCP. Si no la configura, se usa la IA de la plataforma o el modo demo.
+      </p>
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Proveedor de IA" id="ai-provider">
+          <select id="ai-provider" className={inputClass} value={provider} onChange={(e) => setProvider(e.target.value)}>
+            <option value="inherit">Usar la IA de la plataforma</option>
+            <option value="openai">OpenAI (o API compatible)</option>
+            <option value="google">Google AI (Gemini)</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="mcp">Conectar por MCP (mi IA externa)</option>
+            <option value="mock">Modo demo (sin IA)</option>
+          </select>
+        </Field>
+        {['openai', 'google', 'anthropic'].includes(provider) && (
+          <>
+            <Field label="URL base de la API (opcional)" id="ai-base">
+              <input id="ai-base" className={inputClass} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={data.default_base_urls?.[provider] ?? ''} />
+            </Field>
+            <Field label="Modelo" id="ai-model">
+              <input id="ai-model" className={inputClass} value={model} onChange={(e) => setModel(e.target.value)} placeholder={provider === 'google' ? 'gemini-3.8-flash' : provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'} />
+            </Field>
+            <Field label="Clave API" id="ai-key">
+              <input id="ai-key" type="password" autoComplete="off" className={inputClass} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={data.has_api_key ? 'Clave guardada (déjela vacía para conservarla)' : provider === 'google' ? 'AIza...' : provider === 'anthropic' ? 'sk-ant-...' : 'sk-...'} />
+            </Field>
+          </>
+        )}
+      </div>
+      {provider === 'mcp' && (
+        <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+          <p className="font-medium">Endpoint MCP de la plataforma</p>
+          <code className="mt-1 block break-all rounded bg-white p-2 text-xs">{data.mcp_url}</code>
+          <p className="mt-2 text-xs text-slate-600">
+            Conecte su asistente con su token de acceso (cabecera Authorization: Bearer) y la cabecera X-Company-Id: {companyId}. Podrá leer su perfil y las licitaciones recomendadas.
+          </p>
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" disabled={save.isPending} onClick={() => save.mutate()} className={buttonClass}>
+          {save.isPending ? 'Guardando…' : 'Guardar IA'}
+        </button>
+        {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
+      </div>
+    </div>
+  )
+}
 
 export function CompanyProfilePage() {
   const qc = useQueryClient()
@@ -195,7 +291,15 @@ export function CompanyProfilePage() {
     mutationFn: (vals: Record<string, string>) => {
       const payload: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(vals)) {
-        payload[k] = LIST_FIELDS.includes(k) ? v.split(',').map((s) => s.trim()).filter(Boolean) : v === '' ? null : v
+        if (LIST_FIELDS.includes(k)) {
+          payload[k] = v.split(',').map((s) => s.trim()).filter(Boolean)
+        } else if (NULLABLE_NUMBER_FIELDS.includes(k)) {
+          payload[k] = v.trim() === '' ? null : v.trim()
+        } else if (REQUIRED_NUMBER_FIELDS.includes(k)) {
+          if (v.trim() !== '') payload[k] = v.trim()
+        } else {
+          payload[k] = v ?? ''
+        }
       }
       return api.patch(`/companies/${companyId}/`, payload)
     },
@@ -269,7 +373,7 @@ export function CompanyProfilePage() {
         </div>
         {proposal && (
           <div className="mt-4 animate-[fadeIn_400ms_ease-out] rounded-lg bg-emerald-50 p-4">
-            <p className="text-sm font-semibold text-emerald-900">Información guardada en el perfil ({proposal.words} palabras leídas)</p>
+            <p className="text-sm font-semibold text-emerald-900">Información guardada en el perfil ({proposal.words} palabras leídas{proposal.provider ? ` · proveedor: ${proposal.provider}` : ''})</p>
             {proposal.summary_text && <p className="mt-2 whitespace-pre-line text-sm text-emerald-900">{proposal.summary_text}</p>}
             <dl className="mt-2 space-y-1 text-sm text-emerald-900">
               <div><dt className="inline font-medium">Sectores: </dt><dd className="inline">{proposal.sectors.join(', ') || 'ninguno'}</dd></div>
@@ -282,6 +386,8 @@ export function CompanyProfilePage() {
           </div>
         )}
       </div>
+
+      <AiConfigPanel companyId={companyId} />
 
       <form onSubmit={handleSubmit((v) => update.mutate(v as Record<string, string>))} className="space-y-6" noValidate>
         {PROFILE_GROUPS.map((g) => (
