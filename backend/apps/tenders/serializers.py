@@ -15,15 +15,34 @@ class TenderListSerializer(serializers.ModelSerializer):
     authority = AuthoritySummarySerializer(read_only=True)
     company_state = serializers.SerializerMethodField()
     days_left = serializers.SerializerMethodField()
+    contract_type_label = serializers.CharField(source="get_contract_type_display", read_only=True)
+    community_name = serializers.SerializerMethodField()
+    province_name = serializers.SerializerMethodField()
+    island_name = serializers.SerializerMethodField()
+    municipality_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Tender
         fields = (
-            "id", "title", "file_number", "authority", "status", "contract_type", "procedure",
-            "cpv_main", "budget_without_tax", "budget_with_tax", "tax_type", "estimated_value",
-            "currency", "published_at", "submission_deadline", "community", "province", "island",
-            "municipality", "days_left", "company_state",
+            "id", "title", "file_number", "authority", "status", "status_detail", "contract_type",
+            "contract_type_label", "procedure", "cpv_main", "budget_without_tax", "budget_with_tax",
+            "tax_type", "estimated_value", "currency", "published_at", "notice_date",
+            "submission_deadline", "community", "province", "island", "municipality",
+            "community_name", "province_name", "island_name", "municipality_name",
+            "days_left", "company_state",
         )
+
+    def get_community_name(self, obj):
+        return obj.community.name if obj.community_id else ""
+
+    def get_province_name(self, obj):
+        return obj.province.name if obj.province_id else ""
+
+    def get_island_name(self, obj):
+        return obj.island.name if obj.island_id else ""
+
+    def get_municipality_name(self, obj):
+        return obj.municipality.name if obj.municipality_id else ""
 
     def get_days_left(self, obj):
         if not obj.submission_deadline:
@@ -44,11 +63,47 @@ class TenderListSerializer(serializers.ModelSerializer):
 
 
 class TenderDetailSerializer(TenderListSerializer):
+    award = serializers.SerializerMethodField()
+    process = serializers.SerializerMethodField()
+
     class Meta(TenderListSerializer.Meta):
         fields = TenderListSerializer.Meta.fields + (
             "description", "opening_date", "duration_months", "extensions", "execution_place",
-            "official_url", "cpv_secondary", "last_synced_at", "source",
+            "official_url", "cpv_secondary", "last_synced_at", "source", "award", "process",
         )
+
+    def _award(self, obj):
+        try:
+            return obj.award
+        except Exception:
+            return None
+
+    def get_award(self, obj):
+        award = self._award(obj)
+        if award is None:
+            return None
+        return {
+            "winner": award.winner,
+            "amount": award.amount,
+            "award_date": award.award_date,
+            "formalization_date": award.formalization_date,
+            "discount_percent": award.discount_percent,
+            "bidders_count": award.bidders_count,
+        }
+
+    def get_process(self, obj):
+        award = self._award(obj)
+        return {
+            "estado": obj.status_detail or obj.get_status_display(),
+            "procedimiento": obj.procedure or "No consta",
+            "tipo": obj.get_contract_type_display(),
+            "fechas": {
+                "anuncio": obj.notice_date,
+                "ofertas": obj.submission_deadline,
+                "adjudicacion": award.award_date if award else None,
+                "contrato_final": award.formalization_date if award else None,
+            },
+        }
 
 
 class TenderDocumentSerializer(serializers.ModelSerializer):

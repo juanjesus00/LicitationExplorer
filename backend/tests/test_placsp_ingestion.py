@@ -67,3 +67,38 @@ def test_command_imports_from_local_file(authorities, monkeypatch, capsys):
     call_command("import_placsp", "--pages", "1")
     call_command("import_placsp", "--pages", "1")
     assert Tender.objects.filter(source=Source.PLACSP).count() == 3
+
+
+def test_import_fills_process_documents_award_and_official_link(sample_rows, authorities):
+    import_rows(sample_rows, source=Source.PLACSP)
+    tender = Tender.objects.get(external_id=sample_rows[0]["external_id"])
+    assert tender.official_url.startswith("https://contrataciondelestado.es/wps/poc")
+    assert tender.status_detail == "Resuelta"
+    assert tender.procedure == "Abierto simplificado"
+    assert tender.notice_date is not None
+    assert tender.budget_with_tax is not None and tender.estimated_value is not None
+    assert tender.award.winner == "CONSTRUPLAN, CONSTRUCCIONES Y PLANIFICACIÓN, S.L."
+    assert tender.award.formalization_date is not None
+    assert tender.documents.filter(doc_type="ppt").exists()
+    assert tender.documents.filter(doc_type="pcap").exists()
+    assert tender.criteria.count() >= 1
+    assert tender.requirements.count() >= 1
+    # Reimportar no duplica documentos ni criterios.
+    import_rows(sample_rows, source=Source.PLACSP)
+    assert tender.documents.count() == len(sample_rows[0]["documents"])
+    assert tender.criteria.count() == len(sample_rows[0]["criteria"])
+
+
+def test_detail_api_returns_process_and_award(sample_rows, authorities):
+    from rest_framework.test import APIClient
+    import_rows(sample_rows, source=Source.PLACSP)
+    tender = Tender.objects.get(external_id=sample_rows[0]["external_id"])
+    res = APIClient().get(f"/api/v1/tenders/{tender.id}/", HTTP_HOST="localhost")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["process"]["procedimiento"] == "Abierto simplificado"
+    assert body["process"]["estado"] == "Resuelta"
+    assert body["process"]["fechas"]["ofertas"] is not None
+    assert body["process"]["fechas"]["adjudicacion"] is not None
+    assert body["award"]["winner"].startswith("CONSTRUPLAN")
+    assert body["official_url"]

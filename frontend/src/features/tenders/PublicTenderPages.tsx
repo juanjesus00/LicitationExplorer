@@ -1,18 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { buttonClass, inputClass } from '../auth/AuthPages'
+import { Pagination } from './Pagination'
+import { DocumentLinks } from './TenderPages'
 
 type PublicTender = {
   id: number
   title: string
   status: string
+  status_detail?: string
+  procedure?: string
+  contract_type_label?: string
   authority: { name: string; website?: string; contact_email?: string; contact_phone?: string; contracting_profile_url?: string } | null
   budget_without_tax: string | null
   submission_deadline: string | null
   days_left: number | null
+}
+
+function formatDate(value: string | null | undefined, withTime = false) {
+  if (!value) return '—'
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value
+  return withTime ? d.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) : d.toLocaleDateString('es-ES', { dateStyle: 'medium' })
 }
 
 type Territory = { id: number; name: string; slug: string }
@@ -35,11 +47,16 @@ function PublicShell({ children }: { children: React.ReactNode }) {
 }
 
 function TenderList({ params, title }: { params: string; title: string }) {
+  const [page, setPage] = useState(1)
+  useEffect(() => { setPage(1) }, [params])
+  const query = new URLSearchParams(params)
+  if (page > 1) query.set('page', String(page))
   const { data, isLoading, error } = useQuery({
-    queryKey: ['public-tenders', params],
-    queryFn: async () => (await api.get<{ results: PublicTender[] } | PublicTender[]>(`/tenders/?${params}`)).data,
+    queryKey: ['public-tenders', query.toString()],
+    queryFn: async () => (await api.get<{ results: PublicTender[]; count: number } | PublicTender[]>(`/tenders/?${query}`)).data,
   })
   const rows = Array.isArray(data) ? data : data?.results ?? []
+  const count = Array.isArray(data) ? data.length : data?.count ?? 0
   return (
     <PublicShell>
       <h1 className="text-2xl font-semibold">{title}</h1>
@@ -50,13 +67,16 @@ function TenderList({ params, title }: { params: string; title: string }) {
           <li key={t.id} className="p-4">
             <Link to={`/licitaciones/${t.id}`} className="font-medium text-emerald-900 underline">{t.title}</Link>
             <p className="text-sm text-slate-600">
-              {t.authority?.name} · {STATUS_LABEL[t.status] ?? t.status}
+              {t.authority?.name} · {t.status_detail || STATUS_LABEL[t.status] || t.status}
+              {t.procedure && ` · ${t.procedure}`}
+              {t.contract_type_label && ` · ${t.contract_type_label}`}
               {t.days_left !== null && ` · quedan ${t.days_left} días`}
             </p>
           </li>
         ))}
       </ul>
       {!isLoading && rows.length === 0 && <p>No hay licitaciones en esta página.</p>}
+      <Pagination page={page} count={count} onChange={setPage} />
     </PublicShell>
   )
 }
@@ -141,12 +161,50 @@ export function PublicTenderDetailPage() {
     <PublicShell>
       <h1 className="text-2xl font-semibold">{t.title}</h1>
       <p className="text-slate-600">{t.authority?.name} · Expediente {t.file_number}</p>
-      <dl className="grid grid-cols-2 gap-3 rounded bg-white p-4 shadow">
-        <dt>Estado</dt><dd>{STATUS_LABEL[t.status] ?? t.status}</dd>
-        <dt>Plazo de presentación</dt><dd>{t.submission_deadline ? new Date(t.submission_deadline).toLocaleString('es-ES') : '—'}</dd>
-        <dt>Presupuesto sin IVA</dt><dd>{t.budget_without_tax ? `${Number(t.budget_without_tax).toLocaleString('es-ES')} €` : '—'}</dd>
-      </dl>
+      {t.official_url && (
+        <a className="inline-block rounded bg-emerald-800 px-4 py-2 font-medium text-white hover:bg-emerald-900"
+          href={t.official_url} target="_blank" rel="noreferrer">
+          Ver en la Plataforma de Contratación
+        </a>
+      )}
+      <section>
+        <h2 className="mb-2 text-lg font-semibold">Estado del procedimiento</h2>
+        <dl className="grid gap-3 rounded bg-white p-4 shadow sm:grid-cols-2">
+          <dt>Estado</dt><dd>{t.process?.estado ?? t.status_detail ?? STATUS_LABEL[t.status] ?? t.status}</dd>
+          <dt>Procedimiento</dt><dd>{t.process?.procedimiento ?? t.procedure ?? '—'}</dd>
+          <dt>Tipo</dt><dd>{t.process?.tipo ?? t.contract_type_label ?? t.contract_type ?? '—'}</dd>
+          <dt>Fecha de anuncio</dt><dd>{formatDate(t.process?.fechas?.anuncio ?? t.notice_date)}</dd>
+          <dt>Ofertas</dt><dd>{formatDate(t.process?.fechas?.ofertas ?? t.submission_deadline, true)}</dd>
+          <dt>Adjudicación</dt><dd>{formatDate(t.process?.fechas?.adjudicacion ?? t.award?.award_date)}</dd>
+          <dt>Contrato final</dt><dd>{formatDate(t.process?.fechas?.contrato_final ?? t.award?.formalization_date)}</dd>
+        </dl>
+      </section>
+      <section>
+        <h2 className="mb-2 text-lg font-semibold">Datos económicos y plazo</h2>
+        <dl className="grid gap-3 rounded bg-white p-4 shadow sm:grid-cols-2">
+          <dt>Presupuesto sin impuestos</dt><dd>{t.budget_without_tax ? `${Number(t.budget_without_tax).toLocaleString('es-ES')} €` : '—'}</dd>
+          <dt>Presupuesto con impuestos</dt><dd>{t.budget_with_tax ? `${Number(t.budget_with_tax).toLocaleString('es-ES')} €` : '—'}</dd>
+          <dt>Valor estimado</dt><dd>{t.estimated_value ? `${Number(t.estimated_value).toLocaleString('es-ES')} €` : '—'}</dd>
+          <dt>Duración</dt><dd>{t.duration_months ? `${t.duration_months} meses` : '—'}</dd>
+          <dt>Lugar de ejecución</dt><dd>{t.execution_place || t.municipality_name || t.province_name || '—'}</dd>
+        </dl>
+      </section>
+      {t.award && (
+        <section>
+          <h2 className="mb-2 text-lg font-semibold">Adjudicación</h2>
+          <dl className="grid gap-3 rounded bg-white p-4 shadow sm:grid-cols-2">
+            <dt>Adjudicatario</dt><dd>{t.award.winner || '—'}</dd>
+            <dt>Importe</dt><dd>{t.award.amount ? `${Number(t.award.amount).toLocaleString('es-ES')} €` : '—'}</dd>
+            <dt>Fecha de adjudicación</dt><dd>{formatDate(t.award.award_date)}</dd>
+            <dt>Contrato final</dt><dd>{formatDate(t.award.formalization_date)}</dd>
+          </dl>
+        </section>
+      )}
       {t.description && <p>{t.description}</p>}
+      <section>
+        <h2 className="mb-2 text-lg font-semibold">Documentos del pliego</h2>
+        <DocumentLinks id={id!} />
+      </section>
       {t.authority && (
         <section className="rounded bg-white p-4 shadow">
           <h2 className="mb-2 font-semibold">Contacto del órgano</h2>

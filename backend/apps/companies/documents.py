@@ -12,8 +12,9 @@ from apps.audit.services import audit
 
 from .models import Company, CompanyDocument
 from .permissions import can_edit_company, user_company_ids
+from .summary import extract_text
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".md", ".txt"}
 
 
 class CompanyDocumentSerializer(serializers.ModelSerializer):
@@ -23,7 +24,7 @@ class CompanyDocumentSerializer(serializers.ModelSerializer):
             "id", "name", "file", "doc_type", "description", "valid_until", "version", "tags",
             "ai_usage_allowed", "extraction_status", "created_at", "updated_at",
         )
-        read_only_fields = ("id", "file", "version", "extraction_status", "created_at", "updated_at")
+        read_only_fields = ("id", "version", "extraction_status", "created_at", "updated_at")
 
     def validate_file(self, f):
         ext = os.path.splitext(f.name)[1].lower()
@@ -58,7 +59,19 @@ class CompanyDocumentViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
     def perform_create(self, serializer):
         company = self.get_company()
         self.check_write(company)
+        uploaded = serializer.validated_data.get("file")
         doc = serializer.save(company=company, uploaded_by=self.request.user)
+        # Extrae el texto de los formatos legibles para usarlo en el análisis y la memoria.
+        filename = uploaded.name if uploaded is not None else doc.file.name
+        ext = os.path.splitext(filename)[1].lower()
+        if uploaded is not None and ext in (".md", ".txt", ".pdf", ".docx"):
+            try:
+                uploaded.seek(0)
+                doc.extracted_text = extract_text(os.path.basename(filename), uploaded.read())
+                doc.extraction_status = "done"
+            except Exception:
+                doc.extraction_status = "error"
+            doc.save(update_fields=["extracted_text", "extraction_status"])
         audit(self.request.user, "company_document.uploaded", company=company, target=doc.id)
 
     def perform_update(self, serializer):
@@ -76,7 +89,15 @@ class CompanyDocumentViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
         self.check_write(doc.company)
         if not doc.ai_usage_allowed:
             raise ValidationError({"ai_usage_allowed": ["El documento no permite uso con IA."]})
-        # Extracción de texto real: pendiente. Con el proveedor mock solo se marca en cola.
-        doc.extraction_status = "pending"
-        doc.save(update_fields=["extraction_status"])
+        ext = os.path.splitext(doc.file.name)[1].lower()
+        if ext in (".md", ".txt", ".pdf", ".docx"):
+            try:
+                doc.file.seek(0)
+                doc.extracted_text = extract_text(os.path.basename(doc.file.name), doc.file.read())
+                doc.extraction_status = "done"
+            except Exception:
+                doc.extraction_status = "error"
+        else:
+            doc.extraction_status = "pending"
+        doc.save(update_fields=["extracted_text", "extraction_status"])
         return Response(CompanyDocumentSerializer(doc).data, status=status.HTTP_202_ACCEPTED)

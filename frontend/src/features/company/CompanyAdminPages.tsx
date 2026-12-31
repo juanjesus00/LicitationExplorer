@@ -51,7 +51,7 @@ export function CompanyDocumentsPage() {
       <form onSubmit={(e) => { e.preventDefault(); if (file) upload.mutate() }} className="flex flex-wrap gap-3">
         <input aria-label="Nombre del documento" className={`${inputClass} max-w-xs`} value={name}
           onChange={(e) => setName(e.target.value)} placeholder="Nombre (opcional)" />
-        <input type="file" aria-label="Archivo del documento" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <input type="file" accept=".md,.markdown,.txt,.pdf,.docx,.xlsx,.png,.jpg,.jpeg" aria-label="Archivo del documento" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <button type="submit" className={buttonClass} disabled={!file || upload.isPending}>Subir</button>
       </form>
       {upload.error && <p role="alert" className="text-red-700">{errorMessage(upload.error)}</p>}

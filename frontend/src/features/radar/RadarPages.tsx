@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { Field, buttonClass, inputClass } from '../auth/AuthPages'
-import { TerritorySelects } from '../tenders/TenderPages'
+import { TerritorySelects, type TerritoryKey } from '../tenders/TenderPages'
 
 type Match = {
   tender_id: number; title: string; authority: string; total: number
@@ -60,16 +60,17 @@ export function DashboardPage() {
 export function RecommendationsPage() {
   const qc = useQueryClient()
   const companyId = useSession((s) => s.companyId)
-  const [territory, setTerritory] = useState({ community: '', island: '', municipality: '' })
+  const [territory, setTerritory] = useState({ community: '', province: '', island: '', municipality: '' })
   const params = new URLSearchParams(Object.entries(territory).filter(([, v]) => v))
   const { data, isLoading, error } = useQuery({
     queryKey: ['recommendations', companyId, params.toString()],
     enabled: companyId !== null,
     queryFn: async () => (await api.get<{ results?: Match[] } | Match[]>(`/companies/${companyId}/recommendations/?${params}`)).data,
   })
-  const changeTerritory = (key: 'community' | 'island' | 'municipality', value: string) =>
+  const changeTerritory = (key: TerritoryKey, value: string) =>
     setTerritory((t) => (key === 'community'
-      ? { community: value, island: '', municipality: '' }
+      ? { community: value, province: '', island: '', municipality: '' }
+      : key === 'province' ? { ...t, province: value, municipality: '' }
       : key === 'island' ? { ...t, island: value, municipality: '' } : { ...t, municipality: value }))
   const recalc = useMutation({
     mutationFn: () => api.post(`/companies/${companyId}/recommendations/recalculate/`),
@@ -80,12 +81,13 @@ export function RecommendationsPage() {
 
   return (
     <section>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 space-y-2">
         <h1 className="text-2xl font-semibold">Recomendadas</h1>
-        <button className={buttonClass} onClick={() => recalc.mutate()} disabled={recalc.isPending}>Recalcular</button>
+        <button className="w-auto rounded-md bg-emerald-800 px-4 py-2 font-medium text-white transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={() => recalc.mutate()} disabled={recalc.isPending}>Recalcular</button>
       </div>
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <TerritorySelects community={territory.community} island={territory.island} municipality={territory.municipality} onChange={changeTerritory} />
+        <TerritorySelects community={territory.community} province={territory.province} island={territory.island} municipality={territory.municipality} onChange={changeTerritory} />
       </div>
       {isLoading && <p>Cargando…</p>}
       {error && <p role="alert" className="text-red-700">{errorMessage(error)}</p>}

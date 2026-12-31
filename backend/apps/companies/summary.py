@@ -34,9 +34,9 @@ def _norm(text: str) -> str:
 
 
 def extract_text(filename: str, data: bytes) -> str:
-    """Devuelve el texto del archivo. Soporta .txt, .pdf y .docx."""
+    """Devuelve el texto del archivo. Soporta .md, .txt, .pdf y .docx."""
     ext = os.path.splitext(filename)[1].lower()
-    if ext == ".txt":
+    if ext in (".txt", ".md", ".markdown"):
         return data.decode("utf-8", errors="replace")
     if ext == ".pdf":
         reader = PdfReader(io.BytesIO(data))
@@ -44,7 +44,7 @@ def extract_text(filename: str, data: bytes) -> str:
     if ext == ".docx":
         doc = Document(io.BytesIO(data))
         return "\n".join(p.text for p in doc.paragraphs)
-    raise ValueError("Formato no admitido. Use .txt, .pdf o .docx.")
+    raise ValueError("Formato no admitido. Use .md, .txt, .pdf o .docx.")
 
 
 def analyze(text: str) -> dict:

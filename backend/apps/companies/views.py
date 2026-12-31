@@ -11,7 +11,8 @@ from rest_framework.parsers import FormParser, MultiPartParser
 
 from apps.audit.services import audit
 
-from .summary import analyze, extract_text
+from .summary import extract_text
+from .ai import synthesize
 
 from .models import Company, CompanyMembership, CompanyRole
 from .permissions import can_edit_company, membership_for, user_company_ids
@@ -82,8 +83,8 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
     @action(detail=True, methods=["post"], url_path="profile-summary",
             parser_classes=[MultiPartParser, FormParser])
     def profile_summary(self, request, pk=None):
-        """Lee un resumen subido (.txt, .pdf, .docx). Devuelve lo que propone para el perfil.
-        No guarda nada: el usuario confirma con PATCH en el perfil."""
+        """Lee un archivo de empresa (.md, .txt, .pdf, .docx), lo sintetiza con IA (o modo demo)
+        y guarda el contexto y los datos detectados en la base de datos del perfil."""
         company = self.get_object()
         if not can_edit_company(request.user, company):
             raise PermissionDenied("Sin permiso para editar esta empresa.")
@@ -102,9 +103,43 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
         except Exception:
             return Response({"error": {"code": "unreadable", "message": "No se pudo leer el archivo.",
                                        "details": None}}, status=status.HTTP_400_BAD_REQUEST)
-        result = analyze(text)
-        result["summary_text"] = text[:20000]
-        return Response(result)
+        try:
+            result = synthesize(text)
+        except ValueError as exc:
+            return Response({"error": {"code": "empty", "message": str(exc), "details": None}},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        def merge(old, add):
+            values = list(old) if isinstance(old, list) else []
+            for item in add:
+                if item and item not in values:
+                    values.append(item)
+            return values
+
+        company.profile_summary = result["summary"]
+        company.sectors = merge(company.sectors, result["sectors"])
+        company.positive_keywords = merge(company.positive_keywords, result["positive_keywords"])
+        company.cpv_codes = merge(company.cpv_codes, result["cpv_codes"])
+        company.radar_needs_update = True
+        company.save(update_fields=[
+            "profile_summary", "sectors", "positive_keywords", "cpv_codes", "radar_needs_update", "updated_at",
+        ])
+        audit(request.user, "company.profile_summary_uploaded", company=company, target=company.id)
+        try:
+            from apps.matching.services import recalculate
+            recalculate(company)
+        except Exception:
+            pass
+        return Response({
+            "summary": result["summary"],
+            "summary_text": result["summary"],
+            "sectors": result["sectors"],
+            "positive_keywords": result["positive_keywords"],
+            "cpv_codes": result["cpv_codes"],
+            "provider": result["provider"],
+            "words": len(text.split()),
+            "saved": True,
+        })
 
     @action(detail=True, methods=["post"])
     def onboarding(self, request, pk=None):

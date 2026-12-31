@@ -213,30 +213,15 @@ export function CompanyProfilePage() {
       body.append('file', f)
       return (await api.post<Summary>(`/companies/${companyId}/profile-summary/`, body)).data
     },
-    onSuccess: (data) => { setProposal(data); setMessage('') },
-    onError: (err) => { setProposal(null); setMessage(errorMessage(err)) },
-  })
-
-  // Aplica la propuesta: guarda el resumen y añade lo detectado sin borrar lo que ya había.
-  const applyProposal = useMutation({
-    mutationFn: async (s: Summary) => {
-      const merge = (old: unknown, add: string[]) => Array.from(new Set([...(Array.isArray(old) ? old : []), ...add]))
-      const payload = {
-        profile_summary: s.summary_text,
-        sectors: merge(company?.sectors, s.sectors),
-        positive_keywords: merge(company?.positive_keywords, s.positive_keywords),
-        cpv_codes: merge(company?.cpv_codes, s.cpv_codes),
-      }
-      return api.patch(`/companies/${companyId}/`, payload)
-    },
-    onSuccess: () => {
-      setProposal(null)
+    onSuccess: (data) => {
+      setProposal(data)
       setFile(null)
-      setMessage('Resumen aplicado. El radar se recalculará.')
+      setMessage('Resumen guardado en el perfil. Recomendaciones actualizadas.')
       qc.invalidateQueries({ queryKey: ['company', companyId] })
       qc.invalidateQueries({ queryKey: ['completeness', companyId] })
+      qc.invalidateQueries({ queryKey: ['recommendations', companyId] })
     },
-    onError: (err) => setMessage(errorMessage(err)),
+    onError: (err) => { setProposal(null); setMessage(errorMessage(err)) },
   })
 
   if (companyId === null) return <p>Seleccione una empresa.</p>
@@ -271,12 +256,12 @@ export function CompanyProfilePage() {
       )}
 
       <div className="rounded-xl border border-dashed border-emerald-300 bg-white p-5">
-        <h2 className="text-lg font-semibold text-slate-900">Subir resumen de la empresa</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Subir información de la empresa</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Suba un archivo (.txt, .pdf o .docx) con la presentación de su empresa. El sistema busca sectores, palabras clave y códigos CPV. Usted revisa la propuesta antes de guardarla.
+          Suba un archivo (.md, .txt, .pdf o .docx) con la información de su empresa. La IA lo sintetiza, guarda el contexto en el perfil y actualiza las recomendaciones.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <input type="file" accept=".txt,.pdf,.docx" aria-label="Archivo de resumen"
+          <input type="file" accept=".md,.markdown,.txt,.pdf,.docx" aria-label="Archivo de resumen"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" />
           <button type="button" disabled={!file || upload.isPending} onClick={() => file && upload.mutate(file)} className={buttonClass}>
             {upload.isPending ? 'Analizando…' : 'Analizar resumen'}
@@ -284,15 +269,15 @@ export function CompanyProfilePage() {
         </div>
         {proposal && (
           <div className="mt-4 animate-[fadeIn_400ms_ease-out] rounded-lg bg-emerald-50 p-4">
-            <p className="text-sm font-semibold text-emerald-900">Propuesta ({proposal.words} palabras leídas)</p>
+            <p className="text-sm font-semibold text-emerald-900">Información guardada en el perfil ({proposal.words} palabras leídas)</p>
+            {proposal.summary_text && <p className="mt-2 whitespace-pre-line text-sm text-emerald-900">{proposal.summary_text}</p>}
             <dl className="mt-2 space-y-1 text-sm text-emerald-900">
               <div><dt className="inline font-medium">Sectores: </dt><dd className="inline">{proposal.sectors.join(', ') || 'ninguno'}</dd></div>
               <div><dt className="inline font-medium">Palabras clave: </dt><dd className="inline">{proposal.positive_keywords.join(', ') || 'ninguna'}</dd></div>
               <div><dt className="inline font-medium">CPV: </dt><dd className="inline">{proposal.cpv_codes.join(', ') || 'ninguno'}</dd></div>
             </dl>
             <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => applyProposal.mutate(proposal)} disabled={applyProposal.isPending} className={buttonClass}>Aplicar al perfil</button>
-              <button type="button" onClick={() => setProposal(null)} className="rounded-md px-3 py-2 text-sm text-slate-600 hover:bg-white">Descartar</button>
+              <button type="button" onClick={() => setProposal(null)} className="rounded-md px-3 py-2 text-sm text-slate-600 hover:bg-white">Cerrar</button>
             </div>
           </div>
         )}

@@ -7,6 +7,7 @@ comunidades, provincias, islas y nombres con variantes ("Valencia/València",
 nombres y busca con alias. Si no hay datos, intenta deducir el territorio del
 nombre del órgano de contratación ("Ayuntamiento de Adeje", "Cabildo de Tenerife").
 """
+import re
 import unicodedata
 
 from apps.territories.models import AutonomousCommunity, Island, Municipality, Province
@@ -265,6 +266,19 @@ class TerritoryIndex:
                 return {"community": muni.province.community, "province": muni.province,
                         "island": muni.island, "municipality": muni}
             return {}
+        # Sin marcador claro: buscar en el nombre del órgano una isla o una provincia
+        # (p. ej. "Gerencia del Área de Salud de Lanzarote", "Intendente de las Palmas").
+        for island in sorted({i.id: i for i in self.islands.values()}.values(),
+                             key=lambda i: len(i.name), reverse=True):
+            key = _plain(island.name)
+            if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", plain):
+                province = island.province
+                return {"community": province.community, "province": province, "island": island}
+        for province in sorted({p.id: p for p in self.provinces.values()}.values(),
+                               key=lambda p: len(p.name), reverse=True):
+            key = _plain(province.name)
+            if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", plain):
+                return {"community": province.community, "province": province}
         return {}
 
 
