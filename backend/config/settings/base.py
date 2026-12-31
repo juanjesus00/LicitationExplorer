@@ -195,7 +195,7 @@ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "LicitaRadar <no-reply@licitarada
 AI_PROVIDER = env("AI_PROVIDER", "mock")
 AI_API_KEY = env("AI_API_KEY", "")
 AI_MODEL = env("AI_MODEL", "")
-AI_BASE_URL = env("AI_BASE_URL", "https://api.openai.com/v1")
+AI_BASE_URL = env("AI_BASE_URL", "")
 EMBEDDING_MODEL = env("EMBEDDING_MODEL", "")
 
 # Celery + Redis. Sin Redis se ejecutan las tareas en el mismo proceso.

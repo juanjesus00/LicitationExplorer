@@ -7,6 +7,9 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from django.conf import settings
+from django.utils import timezone
+from rest_framework.parsers import FormParser, MultiPartParser
 
 from apps.audit.services import audit
 from apps.companies.models import Company
@@ -29,14 +32,49 @@ class AnalysisTaskSerializer(serializers.ModelSerializer):
         fields = ["id", "title", "done", "due_date", "assignee"]
 
 
+def ppt_text_for(analysis):
+    """Texto del PPT: primero el que subió el usuario al análisis; si no, el del pliego."""
+    if analysis.ppt_text:
+        return analysis.ppt_text
+    parts = [
+        d.extracted_text for d in analysis.tender.documents.filter(doc_type="ppt")
+        if d.extracted_text and d.extracted_text.strip()
+    ]
+    return "\n\n".join(parts).strip()
+
+
+def ai_active_for(company):
+    """Indica si la empresa tiene una IA utilizable configurada."""
+    from apps.companies.ai import resolve_config
+    cfg = resolve_config(company)
+    return cfg["enabled"], cfg["provider"]
+
+
 class TenderAnalysisSerializer(serializers.ModelSerializer):
     items = ChecklistItemSerializer(many=True, read_only=True)
     tasks = AnalysisTaskSerializer(many=True, read_only=True)
+    has_ppt = serializers.SerializerMethodField()
+    ai_active = serializers.SerializerMethodField()
+    needs_ppt = serializers.SerializerMethodField()
 
     class Meta:
         model = TenderAnalysis
-        fields = ["id", "tender", "status", "provider", "created_at", "items", "tasks"]
-        read_only_fields = ["status", "provider", "created_at"]
+        fields = ["id", "tender", "status", "provider", "created_at", "items", "tasks",
+                  "has_ppt", "ai_active", "needs_ppt", "ppt_name"]
+        read_only_fields = ["status", "provider", "created_at", "has_ppt", "ai_active",
+                            "needs_ppt", "ppt_name"]
+
+    def _has_ppt(self, obj):
+        return bool(ppt_text_for(obj))
+
+    def get_has_ppt(self, obj):
+        return self._has_ppt(obj)
+
+    def get_ai_active(self, obj):
+        return ai_active_for(obj.company)[0]
+
+    def get_needs_ppt(self, obj):
+        return self.get_ai_active(obj) and not self._has_ppt(obj)
 
 
 def _company_from_header(request):
@@ -49,7 +87,8 @@ def _company_from_header(request):
 
 
 class TenderAnalysisViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
-                            mixins.CreateModelMixin, viewsets.GenericViewSet):
+                            mixins.CreateModelMixin, mixins.DestroyModelMixin,
+                            viewsets.GenericViewSet):
     """/analyses/: una análisis por empresa y licitación. Usa el proveedor mock."""
 
     permission_classes = [IsAuthenticated]
@@ -67,13 +106,23 @@ class TenderAnalysisViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         existing = TenderAnalysis.objects.filter(company=company, tender=tender).first()
         if existing:
             raise ValidationError({"tender": ["Ya existe un análisis para esta licitación."]})
+        active, provider_name = ai_active_for(company)
         analysis = serializer.save(company=company, created_by=self.request.user,
-                                   status=TenderAnalysis.Status.READY, provider="mock")
+                                   status=TenderAnalysis.Status.READY,
+                                   provider=provider_name if active else "mock")
         for req in tender.requirements.all():
             ChecklistItem.objects.create(analysis=analysis, requirement=req)
         for crit in tender.criteria.all():
             ChecklistItem.objects.create(analysis=analysis, criterion=crit)
         audit(self.request.user, "analysis.created", company=company, target=analysis.id)
+
+    def perform_destroy(self, instance):
+        if not can_edit_company(self.request.user, instance.company):
+            raise PermissionDenied("Sin permiso para eliminar este análisis.")
+        company = instance.company
+        analysis_id = instance.id
+        audit(self.request.user, "analysis.deleted", company=company, target=analysis_id)
+        instance.delete()
 
     def _edit_check(self, analysis):
         m = membership_for(self.request.user, analysis.company)
@@ -94,17 +143,103 @@ class TenderAnalysisViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
 
     @action(detail=True, methods=["get"], url_path="summary", url_name="summary")
     def summary(self, request, pk=None):
-        """Resumen de demo (proveedor mock). Sin IA real: usa los datos extraídos del pliego."""
+        """Resumen de la licitación redactado con la IA y el contexto de la empresa.
+
+        Si no hay IA configurada, devuelve un resumen de demo con los datos del pliego.
+        """
+        from apps.companies.ai import company_context, generate
+
         analysis = self.get_object()
         tender = analysis.tender
+        active, provider_name = ai_active_for(analysis.company)
+        ppt_text = ppt_text_for(analysis)
         req_count = tender.requirements.count()
         crit_count = tender.criteria.count()
+        if not active:
+            text = (
+                f"[DEMO] {tender.title}. "
+                f"Requisitos detectados: {req_count}. Criterios de adjudicación: {crit_count}. "
+                "La IA no está activa. Configure su IA en Mi empresa o suba la información de su "
+                "empresa para generar un resumen real. Revise el pliego original antes de presentar la oferta."
+            )
+            return Response({"provider": "mock", "demo": True, "ai_active": False,
+                             "needs_ppt": False, "has_ppt": bool(ppt_text), "summary": text})
+        if not ppt_text:
+            return Response({
+                "provider": provider_name, "demo": False, "ai_active": True,
+                "needs_ppt": True, "has_ppt": False, "summary": "",
+                "message": "La IA necesita el PPT (pliego de prescripciones técnicas) para analizar. "
+                           "Súbalo en PDF, DOCX, TXT o MD.",
+            })
+        context = company_context(analysis.company)
+        requirements = "\n".join(f"- {r.text}" for r in tender.requirements.all()[:30])
+        criteria = "\n".join(f"- {c.name} ({c.max_points} puntos)" for c in tender.criteria.all()[:30])
+        system = (
+            "Eres un analista de licitaciones públicas en España. Redacta un resumen breve en "
+            "español para la empresa, sin inventar datos. Indica si encaja con su perfil, "
+            "requisitos clave y puntos a revisar."
+        )
+        user = (
+            f"LICITACIÓN: {tender.title}\n{ tender.description or '' }\n"
+            f"REQUISITOS:\n{requirements or 'No constan.'}\nCRITERIOS:\n{criteria or 'No constan.'}\n\n"
+            f"PPT (PLIEGO DE PRESCRIPCIONES TÉCNICAS):\n{ppt_text[:12000]}\n\n"
+            f"PERFIL DE LA EMPRESA:\n{context or 'Sin información de empresa.'}"
+        )
+        text, provider = generate(system, user, analysis.company, max_tokens=700)
+        if text:
+            return Response({"provider": provider, "demo": False, "ai_active": True,
+                             "needs_ppt": False, "has_ppt": True, "summary": text})
         text = (
             f"[DEMO] {tender.title}. "
             f"Requisitos detectados: {req_count}. Criterios de adjudicación: {crit_count}. "
-            "Revise el pliego original antes de presentar la oferta."
+            "No se pudo usar la IA. Revise la configuración de IA y el pliego original antes de presentar la oferta."
         )
-        return Response({"provider": analysis.provider, "demo": True, "summary": text})
+        return Response({"provider": "mock", "demo": True, "ai_active": True,
+                         "needs_ppt": False, "has_ppt": True, "summary": text})
+
+    @action(detail=True, methods=["post"], url_path="ppt",
+            parser_classes=[MultiPartParser, FormParser])
+    def upload_ppt(self, request, pk=None):
+        """Sube el PPT del análisis. Requiere la IA activa. Extrae el texto para la IA."""
+        from apps.companies.summary import extract_text
+
+        analysis = self.get_object()
+        self._edit_check(analysis)
+        active, provider_name = ai_active_for(analysis.company)
+        if not active:
+            return Response({"error": {"code": "ai_inactive",
+                                       "message": "La IA no está activa. Actívela en Mi empresa para usar el PPT.",
+                                       "details": None}}, status=400)
+        f = request.FILES.get("file")
+        if f is None:
+            return Response({"error": {"code": "no_file", "message": "Falta el archivo del PPT.",
+                                       "details": None}}, status=400)
+        if f.size > settings.MAX_UPLOAD_MB * 1024 * 1024:
+            return Response({"error": {"code": "too_big", "message": "El archivo es demasiado grande.",
+                                       "details": None}}, status=400)
+        try:
+            text = extract_text(f.name, f.read())
+        except ValueError as exc:
+            return Response({"error": {"code": "bad_format", "message": str(exc), "details": None}},
+                            status=400)
+        except Exception:
+            return Response({"error": {"code": "unreadable", "message": "No se pudo leer el archivo.",
+                                       "details": None}}, status=400)
+        text = (text or "").strip()
+        if not text:
+            return Response({"error": {"code": "empty", "message": "El PPT no contiene texto legible.",
+                                       "details": None}}, status=400)
+        analysis.ppt_file = f
+        analysis.ppt_name = f.name[:255]
+        analysis.ppt_text = text
+        analysis.ppt_uploaded_at = timezone.now()
+        analysis.provider = provider_name
+        analysis.save(update_fields=["ppt_file", "ppt_name", "ppt_text", "ppt_uploaded_at",
+                                     "provider"])
+        audit(request.user, "analysis.ppt_uploaded", company=analysis.company, target=analysis.id)
+        return Response({"ppt_name": analysis.ppt_name, "words": len(text.split()),
+                         "has_ppt": True, "needs_ppt": False, "ai_active": True,
+                         "provider": provider_name})
 
     @action(detail=True, methods=["get"], url_path="matrix.csv", url_name="matrix-csv")
     def matrix_csv(self, request, pk=None):

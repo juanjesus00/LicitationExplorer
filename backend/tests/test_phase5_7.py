@@ -122,6 +122,27 @@ def test_matrix_csv_and_memory_docx_export(setup_user):
     assert pdf_res.content.rstrip().endswith(b"%%EOF")
 
 
+@pytest.mark.django_db
+def test_delete_analysis_checks_permission(setup_user):
+    company, user, tender = setup_user
+    c = client_for(user, company)
+    analysis_id = c.post("/api/v1/analyses/", {"tender": tender.id}, format="json").json()["id"]
+    res = c.delete(f"/api/v1/analyses/{analysis_id}/")
+    assert res.status_code == 204
+    assert not TenderAnalysis.objects.filter(pk=analysis_id).exists()
+
+    tender2 = Tender.objects.create(
+        source="manual", external_id="TEST-PH5-DEL", file_number="TEST/2", title="Borrar",
+        authority=tender.authority, status="open",
+    )
+    analysis_id = c.post("/api/v1/analyses/", {"tender": tender2.id}, format="json").json()["id"]
+    ro = User.objects.create_user(username="ro-del@verdetech.example", password="x-x-x-x-x-x-x-x")
+    CompanyMembership.objects.create(user=ro, company=company, role=CompanyRole.READ_ONLY, status="active")
+    res = client_for(ro, company).delete(f"/api/v1/analyses/{analysis_id}/")
+    assert res.status_code == 403
+    assert TenderAnalysis.objects.filter(pk=analysis_id).exists()
+
+
 def test_claims_pick_numbers_and_certificates():
     found = claims_to_check("Tenemos 10 vehículos. Somos un equipo de calidad. Certificado ISO 9001.")
     assert any("10" in f for f in found)

@@ -38,6 +38,158 @@ def test_upload_markdown_summary_saves_context_in_company(db):
     assert "jardinería" in c.profile_summary.lower() or "jardineria" in c.profile_summary.lower()
     assert "jardineria" in c.sectors
     assert "77310000" in c.cpv_codes
+    # El JSON sintetizado por la IA queda guardado en la empresa.
+    assert c.ai_profile["source"] == "empresa.md"
+    assert "77310000" in c.ai_profile["cpv_codes"]
+    assert c.ai_profile["positive_keywords"]
+
+
+def test_company_patch_with_empty_fields_saves_changes(db):
+    u = get_user_model().objects.create_user(username="p@x.es", email="p@x.es", password="Password12345!")
+    c = Company.objects.create(name="Antes")
+    CompanyMembership.objects.create(user=u, company=c, role="company_admin", status="active")
+    cl = APIClient(); cl.force_authenticate(u)
+    res = cl.patch(f"/api/v1/companies/{c.id}/", {
+        "name": "Despues", "legal_name": "", "website": "", "description": "Nueva",
+        "sectors": ["limpieza"], "cpv_codes": [], "budget_min": "100.50", "budget_max": None,
+        "founded_year": None, "employees": None, "max_travel_km": None,
+        "alert_frequency": "daily", "min_days_to_prepare": "7",
+    }, format="json")
+    assert res.status_code == 200, res.content
+    c.refresh_from_db()
+    assert c.name == "Despues" and c.description == "Nueva"
+    assert c.sectors == ["limpieza"] and c.cpv_codes == []
+
+
+def test_ai_config_saves_own_provider_and_hides_key(db):
+    u = get_user_model().objects.create_user(username="ai@x.es", email="ai@x.es", password="Password12345!")
+    c = Company.objects.create(name="IA")
+    CompanyMembership.objects.create(user=u, company=c, role="company_admin", status="active")
+    cl = APIClient(); cl.force_authenticate(u)
+    res = cl.put(f"/api/v1/companies/{c.id}/ai-config/", {
+        "provider": "openai", "base_url": "https://ia.cliente.es/v1", "model": "modelo-x", "api_key": "secreta",
+    }, format="json")
+    assert res.status_code == 200, res.content
+    assert res.json()["has_api_key"] is True
+    assert "secreta" not in res.content.decode()
+    c.refresh_from_db()
+    assert c.ai_config["provider"] == "openai" and c.ai_config["model"] == "modelo-x"
+    res = cl.get(f"/api/v1/companies/{c.id}/ai-config/")
+    assert res.json()["has_api_key"] is True
+    assert "mcp_url" in res.json()
+
+
+def test_ai_config_accepts_google_and_anthropic(db):
+    u = get_user_model().objects.create_user(username="ga@x.es", email="ga@x.es", password="Password12345!")
+    c = Company.objects.create(name="GA")
+    CompanyMembership.objects.create(user=u, company=c, role="company_admin", status="active")
+    cl = APIClient(); cl.force_authenticate(u)
+    for provider in ("google", "anthropic"):
+        res = cl.put(f"/api/v1/companies/{c.id}/ai-config/", {
+            "provider": provider, "model": "m", "api_key": "k",
+        }, format="json")
+        assert res.status_code == 200, res.content
+        c.refresh_from_db()
+        assert c.ai_config["provider"] == provider
+    res = cl.get(f"/api/v1/companies/{c.id}/ai-config/")
+    assert "generativelanguage.googleapis.com" in res.json()["default_base_urls"]["google"]
+    assert "api.anthropic.com" in res.json()["default_base_urls"]["anthropic"]
+
+
+def test_chat_google_and_anthropic_payloads(monkeypatch):
+    from apps.companies import ai
+    calls = []
+
+    def fake_post(url, payload, headers):
+        calls.append((url, payload, headers))
+        if "generativelanguage" in url:
+            return {"candidates": [{"content": {"parts": [{"text": "hola-google"}]}}]}
+        return {"content": [{"type": "text", "text": "hola-anthropic"}]}
+
+    monkeypatch.setattr(ai, "_post_json", fake_post)
+    c = Company(name="T", ai_config={"provider": "google", "api_key": "gk", "model": "gemini-2.0-flash"})
+    cfg = ai.resolve_config(c)
+    assert cfg["enabled"] and cfg["base_url"] == "https://generativelanguage.googleapis.com/v1beta"
+    assert ai.generate("sys", "user", c)[0] == "hola-google"
+    assert calls[0][2]["x-goog-api-key"] == "gk"
+    assert calls[0][0].endswith("/models/gemini-2.0-flash:generateContent")
+
+    c.ai_config = {"provider": "anthropic", "api_key": "ak", "model": "claude-3-5-sonnet-latest"}
+    assert ai.generate("sys", "user", c)[0] == "hola-anthropic"
+    assert calls[1][2]["x-api-key"] == "ak"
+    assert calls[1][2]["anthropic-version"]
+    assert calls[1][0].endswith("/v1/messages")
+    assert calls[1][1]["system"] == "sys"
+
+
+def test_mcp_exposes_company_profile_and_recommendations(db):
+    u = get_user_model().objects.create_user(username="mcp@x.es", email="mcp@x.es", password="Password12345!")
+    c = Company.objects.create(name="MCP", ai_profile={"positive_keywords": ["riego"]})
+    CompanyMembership.objects.create(user=u, company=c, role="company_admin", status="active")
+    cl = APIClient(); cl.force_authenticate(u); cl.credentials(HTTP_X_COMPANY_ID=str(c.id))
+    init = cl.post("/api/v1/mcp/", {"jsonrpc": "2.0", "id": 1, "method": "initialize"}, format="json")
+    assert init.status_code == 200 and init.json()["result"]["serverInfo"]["name"] == "licitaradar"
+    tools = cl.post("/api/v1/mcp/", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, format="json")
+    names = [t["name"] for t in tools.json()["result"]["tools"]]
+    assert "get_company_profile" in names and "list_recommended_tenders" in names
+    call = cl.post("/api/v1/mcp/", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                      "params": {"name": "get_company_profile", "arguments": {}}}, format="json")
+    assert call.status_code == 200
+    text = call.json()["result"]["content"][0]["text"]
+    assert "riego" in text
+
+
+def test_analysis_checks_ai_and_asks_for_ppt_when_missing(db, monkeypatch):
+    from datetime import timedelta
+    from django.utils import timezone
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from apps.tenders.models import Tender
+    from apps.territories.models import ContractingAuthority
+    from apps.companies import ai
+
+    u = get_user_model().objects.create_user(username="an@x.es", email="an@x.es", password="Password12345!")
+    c = Company.objects.create(name="Analisis")
+    CompanyMembership.objects.create(user=u, company=c, role="company_admin", status="active")
+    authority = ContractingAuthority.objects.first() or ContractingAuthority.objects.create(name="Autoridad PPT")
+    tender = Tender.objects.create(
+        source="manual", external_id="T-PPT", file_number="T/1", title="Licitación PPT",
+        authority=authority, status="open",
+        submission_deadline=timezone.now() + timedelta(days=20),
+    )
+    cl = APIClient(); cl.force_authenticate(u); cl.credentials(HTTP_X_COMPANY_ID=str(c.id))
+
+    # IA no activa: no pide PPT y avisa de demo.
+    res = cl.post("/api/v1/analyses/", {"tender": tender.id}, format="json")
+    assert res.status_code == 201, res.content
+    analysis_id = res.json()["id"]
+    assert res.json()["ai_active"] is False and res.json()["needs_ppt"] is False
+    r = cl.get(f"/api/v1/analyses/{analysis_id}/summary/").json()
+    assert r["demo"] is True and r["ai_active"] is False and r["needs_ppt"] is False
+    # Con IA inactiva no se admite subir PPT.
+    f = SimpleUploadedFile("ppt.md", "Prescripciones técnicas".encode(), content_type="text/markdown")
+    bad = cl.post(f"/api/v1/analyses/{analysis_id}/ppt/", {"file": f}, format="multipart")
+    assert bad.status_code == 400 and bad.json()["error"]["code"] == "ai_inactive"
+
+    # IA activa: sin PPT pide subirlo.
+    c.ai_config = {"provider": "openai", "api_key": "k", "model": "m"}
+    c.save(update_fields=["ai_config"])
+    r = cl.get(f"/api/v1/analyses/{analysis_id}/summary/").json()
+    assert r["ai_active"] is True and r["needs_ppt"] is True and r["has_ppt"] is False
+    assert "PPT" in r["message"]
+
+    # Subir PPT guarda texto; el resumen lo incluye y usa la IA.
+    calls = []
+    def fake_post(url, payload, headers):
+        calls.append(payload)
+        return {"choices": [{"message": {"content": "Resumen con PPT"}}]}
+    monkeypatch.setattr(ai, "_post_json", fake_post)
+    f = SimpleUploadedFile("pliego.md", b"El PPT exige limpieza diaria de oficinas.", content_type="text/markdown")
+    up = cl.post(f"/api/v1/analyses/{analysis_id}/ppt/", {"file": f}, format="multipart")
+    assert up.status_code == 200, up.content
+    assert up.json()["has_ppt"] is True and up.json()["words"] == 7
+    r = cl.get(f"/api/v1/analyses/{analysis_id}/summary/").json()
+    assert r["demo"] is False and r["provider"] == "openai" and r["summary"] == "Resumen con PPT"
+    assert "limpieza diaria" in calls[0]["messages"][1]["content"]
 
 
 def test_company_document_accepts_markdown(db):

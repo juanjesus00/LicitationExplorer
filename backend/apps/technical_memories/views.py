@@ -93,6 +93,62 @@ class TechnicalMemoryViewSet(viewsets.ViewSet):
         check_claims(section, analysis.company)
         return Response(MemorySectionSerializer(section).data)
 
+    @action(detail=False, methods=["post"], url_path="generate")
+    def generate_ai(self, request, analysis_pk=None):
+        """Redacta las secciones de la memoria con la IA usando el contexto de la empresa."""
+        import json
+        import re
+
+        from apps.companies.ai import company_context, generate
+
+        analysis = self._analysis(request, analysis_pk)
+        self._edit(request, analysis)
+        memory = ensure_memory(analysis)
+        sections = list(memory.sections.all())
+        if not sections:
+            raise ValidationError({"sections": ["No hay secciones para generar."]})
+        tender = analysis.tender
+        context = company_context(analysis.company)
+        titles = [s.title for s in sections]
+        system = (
+            "Eres un redactor técnico de licitaciones públicas en España. Escribe en español, "
+            "con lenguaje claro y profesional. No inventes datos que no estén en el contexto de "
+            "la empresa. Responde solo con JSON válido."
+        )
+        user = (
+            "Redacta el contenido de cada sección de la memoria técnica. Devuelve un JSON con "
+            "clave = título exacto de la sección y valor = texto redactado.\n\n"
+            f"LICITACIÓN: {tender.title}\n{tender.description or ''}\n\n"
+            f"SECCIONES: {json.dumps(titles, ensure_ascii=False)}\n\n"
+            f"PERFIL DE LA EMPRESA:\n{context or 'Sin información de empresa.'}"
+        )
+        text, provider = generate(system, user, analysis.company, max_tokens=3000)
+        generated = {}
+        if text:
+            clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.S)
+            try:
+                raw = json.loads(clean)
+                if isinstance(raw, dict):
+                    generated = {str(k): str(v) for k, v in raw.items()}
+            except (ValueError, TypeError):
+                generated = {}
+        fallback = (analysis.company.ai_profile or {}).get("summary") or analysis.company.profile_summary or ""
+        count = 0
+        for section in sections:
+            content = generated.get(section.title)
+            if not content:
+                if provider != "mock" and text and len(sections) == 1:
+                    content = text
+                else:
+                    content = (
+                        f"{section.title}.\n\n"
+                        f"{fallback or 'Añada la información de su empresa y configure su IA para redactar esta sección.'}"
+                    )
+            save_content(section, content.strip(), request.user)
+            check_claims(section, analysis.company)
+            count += 1
+        return Response({"provider": provider, "generated": count})
+
     @action(detail=False, methods=["get"], url_path="export.pdf")
     def export_pdf(self, request, analysis_pk=None):
         """Descarga la memoria técnica completa en PDF (texto)."""

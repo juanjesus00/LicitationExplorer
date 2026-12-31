@@ -7,12 +7,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.conf import settings
+from django.utils import timezone
 from rest_framework.parsers import FormParser, MultiPartParser
 
 from apps.audit.services import audit
 
 from .summary import extract_text
-from .ai import synthesize
+from .ai import PROVIDERS, default_base_url, synthesize
 
 from .models import Company, CompanyMembership, CompanyRole
 from .permissions import can_edit_company, membership_for, user_company_ids
@@ -104,7 +105,7 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
             return Response({"error": {"code": "unreadable", "message": "No se pudo leer el archivo.",
                                        "details": None}}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            result = synthesize(text)
+            result = synthesize(text, company)
         except ValueError as exc:
             return Response({"error": {"code": "empty", "message": str(exc), "details": None}},
                             status=status.HTTP_400_BAD_REQUEST)
@@ -117,12 +118,22 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
             return values
 
         company.profile_summary = result["summary"]
+        company.ai_profile = {
+            "summary": result["summary"],
+            "sectors": result["sectors"],
+            "positive_keywords": result["positive_keywords"],
+            "cpv_codes": result["cpv_codes"],
+            "provider": result["provider"],
+            "source": f.name,
+            "analyzed_at": timezone.now().isoformat(),
+        }
         company.sectors = merge(company.sectors, result["sectors"])
         company.positive_keywords = merge(company.positive_keywords, result["positive_keywords"])
         company.cpv_codes = merge(company.cpv_codes, result["cpv_codes"])
         company.radar_needs_update = True
         company.save(update_fields=[
-            "profile_summary", "sectors", "positive_keywords", "cpv_codes", "radar_needs_update", "updated_at",
+            "profile_summary", "ai_profile", "sectors", "positive_keywords", "cpv_codes",
+            "radar_needs_update", "updated_at",
         ])
         audit(request.user, "company.profile_summary_uploaded", company=company, target=company.id)
         try:
@@ -139,6 +150,55 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
             "provider": result["provider"],
             "words": len(text.split()),
             "saved": True,
+            "ai_profile": company.ai_profile,
+        })
+
+    @action(detail=True, methods=["get", "put", "patch"], url_path="ai-config")
+    def ai_config(self, request, pk=None):
+        """Configuración de IA propia del cliente (OpenAI, Google AI, Anthropic o MCP)."""
+        company = self.get_object()
+        if request.method == "GET":
+            raw = company.ai_config if isinstance(company.ai_config, dict) else {}
+            return Response({
+                "provider": raw.get("provider") or "inherit",
+                "base_url": raw.get("base_url") or "",
+                "model": raw.get("model") or "",
+                "has_api_key": bool(raw.get("api_key")),
+                "mcp_url": request.build_absolute_uri("/api/v1/mcp/"),
+                "default_base_urls": {p: default_base_url(p) for p in PROVIDERS},
+                "global_provider": (settings.AI_PROVIDER or "mock").lower(),
+                "global_configured": bool(
+                    (settings.AI_PROVIDER or "mock").lower() in PROVIDERS
+                    and settings.AI_API_KEY and settings.AI_MODEL
+                ),
+            })
+        if not can_edit_company(request.user, company):
+            raise PermissionDenied("Sin permiso para configurar la IA de esta empresa.")
+        data = request.data if isinstance(request.data, dict) else {}
+        provider = str(data.get("provider", "inherit")).strip().lower() or "inherit"
+        if provider not in ("inherit", "mock", "mcp") + PROVIDERS:
+            return Response({"error": {"code": "bad_provider",
+                                       "message": "Proveedor no válido. Use inherit, mock, openai, google, anthropic o mcp.",
+                                       "details": None}}, status=status.HTTP_400_BAD_REQUEST)
+        current = company.ai_config if isinstance(company.ai_config, dict) else {}
+        cfg = {
+            "provider": provider,
+            "base_url": str(data.get("base_url") or "").strip(),
+            "model": str(data.get("model") or "").strip(),
+            # La clave no se devuelve nunca. Si no se envía, se conserva la guardada.
+            "api_key": str(data.get("api_key")) if data.get("api_key") not in (None, "") else current.get("api_key", ""),
+        }
+        if data.get("clear_api_key"):
+            cfg["api_key"] = ""
+        company.ai_config = cfg
+        company.save(update_fields=["ai_config", "updated_at"])
+        audit(request.user, "company.ai_config_updated", company=company, target=company.id)
+        return Response({
+            "provider": cfg["provider"],
+            "base_url": cfg["base_url"],
+            "model": cfg["model"],
+            "has_api_key": bool(cfg["api_key"]),
+            "mcp_url": request.build_absolute_uri("/api/v1/mcp/"),
         })
 
     @action(detail=True, methods=["post"])

@@ -28,6 +28,10 @@ class Company(models.Model):
     annual_revenue_range = models.CharField(max_length=80, blank=True)
     description = models.TextField(blank=True)
     profile_summary = models.TextField(blank=True, help_text="Resumen subido por el usuario para el radar.")
+    ai_profile = models.JSONField(default=dict, blank=True,
+                                  help_text="JSON sintetizado por la IA con el contexto de la empresa.")
+    ai_config = models.JSONField(default=dict, blank=True,
+                                 help_text="Configuración de IA propia del cliente (API compatible con OpenAI o MCP).")
 
     # Actividad
     sectors = models.JSONField(default=list, blank=True)

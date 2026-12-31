@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .documents import CompanyDocumentViewSet
+from .mcp import McpView
 from .views import AcceptInvitationView, CompanyViewSet
 
 router = DefaultRouter()
@@ -14,6 +15,7 @@ doc_detail = CompanyDocumentViewSet.as_view(
 doc_reindex = CompanyDocumentViewSet.as_view({"post": "reindex"})
 
 urlpatterns = router.urls + [
+    path("mcp/", McpView.as_view(), name="mcp"),
     path("companies/<int:company_pk>/documents/", doc_list, name="company-document-list"),
     path("companies/<int:company_pk>/documents/<int:pk>/", doc_detail, name="company-document-detail"),
     path("companies/<int:company_pk>/documents/<int:pk>/reindex/", doc_reindex, name="company-document-reindex"),

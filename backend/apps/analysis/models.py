@@ -16,6 +16,11 @@ class TenderAnalysis(models.Model):
     tender = models.ForeignKey(Tender, on_delete=models.CASCADE, related_name="analyses")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     provider = models.CharField(max_length=20, default="mock")
+    ppt_file = models.FileField(upload_to="analysis_ppt/%Y/%m/", blank=True,
+                                help_text="PPT subido por el usuario para este análisis.")
+    ppt_name = models.CharField(max_length=255, blank=True)
+    ppt_text = models.TextField(blank=True, help_text="Texto extraído del PPT subido.")
+    ppt_uploaded_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
 

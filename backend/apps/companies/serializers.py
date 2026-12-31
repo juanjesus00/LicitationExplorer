@@ -5,7 +5,7 @@ from .models import Company, CompanyMembership
 PROFILE_FIELDS = [
     "id", "name", "legal_name", "tax_id", "website", "contact_email", "phone", "address",
     "community", "province", "island", "municipality", "founded_year", "employees",
-    "annual_revenue_range", "description", "profile_summary", "sectors", "services", "products",
+    "annual_revenue_range", "description", "profile_summary", "ai_profile", "sectors", "services", "products",
     "positive_keywords", "negative_keywords", "cpv_codes", "territories", "max_travel_km",
     "excluded_authorities", "budget_min", "budget_max", "certifications", "resources",
     "experience", "preferred_contract_types", "min_days_to_prepare", "alert_frequency",
@@ -18,7 +18,7 @@ class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = PROFILE_FIELDS
-        read_only_fields = ("id", "onboarding_step", "onboarding_completed", "radar_needs_update",
+        read_only_fields = ("id", "ai_profile", "onboarding_step", "onboarding_completed", "radar_needs_update",
                             "created_at", "updated_at")
 
     def update(self, instance, validated_data):
