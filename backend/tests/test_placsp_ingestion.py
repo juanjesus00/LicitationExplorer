@@ -102,3 +102,44 @@ def test_detail_api_returns_process_and_award(sample_rows, authorities):
     assert body["process"]["fechas"]["adjudicacion"] is not None
     assert body["award"]["winner"].startswith("CONSTRUPLAN")
     assert body["official_url"]
+
+
+def test_daily_task_imports_and_records_run(authorities, monkeypatch):
+    from apps.ingestion import placsp
+    from apps.ingestion.models import IngestionRun
+    from apps.ingestion.tasks import import_placsp
+
+    text = FIXTURE.read_text(encoding="utf-8")
+    # El feed de prueba no tiene página siguiente: una llamada basta.
+    monkeypatch.setattr(placsp, "fetch", lambda url, timeout=120: text)
+    run_id = import_placsp(3)
+    run = IngestionRun.objects.get(id=run_id)
+    assert run.source == Source.PLACSP
+    assert run.status == IngestionRun.Status.OK
+    assert run.created_count == 3
+    assert run.error_count == 0
+    assert run.finished_at is not None
+    assert Tender.objects.filter(source=Source.PLACSP).count() == 3
+
+
+def test_daily_task_records_failure(authorities, monkeypatch):
+    from apps.ingestion import placsp
+    from apps.ingestion.models import IngestionRun
+    from apps.ingestion.tasks import import_placsp
+
+    def boom(url, timeout=120):
+        raise OSError("sin red")
+
+    monkeypatch.setattr(placsp, "fetch", boom)
+    run = IngestionRun.objects.get(id=import_placsp(1))
+    assert run.status == IngestionRun.Status.FAILED
+    assert run.errors and "sin red" in run.errors[0]["message"]
+
+
+def test_beat_schedule_has_daily_placsp_task():
+    from config.celery import app
+
+    entry = app.conf.beat_schedule["import-placsp-daily"]
+    assert entry["task"] == "ingestion.import_placsp"
+    assert entry["schedule"].minute == {0}
+    assert entry["schedule"].hour == {6}

@@ -3,7 +3,7 @@ from rest_framework import serializers
 from .models import Company, CompanyMembership
 
 PROFILE_FIELDS = [
-    "id", "name", "legal_name", "tax_id", "website", "contact_email", "phone", "address",
+    "id", "name", "account_type", "legal_name", "tax_id", "website", "contact_email", "phone", "address",
     "community", "province", "island", "municipality", "founded_year", "employees",
     "annual_revenue_range", "description", "profile_summary", "ai_profile", "sectors", "services", "products",
     "positive_keywords", "negative_keywords", "cpv_codes", "territories", "max_travel_km",
@@ -18,7 +18,7 @@ class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = PROFILE_FIELDS
-        read_only_fields = ("id", "ai_profile", "onboarding_step", "onboarding_completed", "radar_needs_update",
+        read_only_fields = ("id", "account_type", "ai_profile", "onboarding_step", "onboarding_completed", "radar_needs_update",
                             "created_at", "updated_at")
 
     def update(self, instance, validated_data):

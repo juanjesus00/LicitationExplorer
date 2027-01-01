@@ -202,3 +202,13 @@ def test_company_document_accepts_markdown(db):
     res = cl.post(f"/api/v1/companies/{c.id}/documents/", {"name": "Info", "file": f, "doc_type": "corporate"}, format="multipart")
     assert res.status_code == 201, res.content
     assert res.json()["extraction_status"] == "done"
+
+
+def test_ai_provider_alias_gemini_uses_google(settings):
+    from apps.companies import ai
+    settings.AI_PROVIDER = "gemini"
+    settings.AI_API_KEY = "k"
+    settings.AI_MODEL = "gemini-3.5-flash-lite"
+    cfg = ai.resolve_config()
+    assert cfg["provider"] == "google" and cfg["enabled"] is True
+    assert cfg["base_url"] == "https://generativelanguage.googleapis.com/v1beta"

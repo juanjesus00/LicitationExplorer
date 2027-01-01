@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
+from celery.schedules import crontab
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -198,18 +199,38 @@ AI_MODEL = env("AI_MODEL", "")
 AI_BASE_URL = env("AI_BASE_URL", "")
 EMBEDDING_MODEL = env("EMBEDDING_MODEL", "")
 
-# Celery + Redis. Sin Redis se ejecutan las tareas en el mismo proceso.
-REDIS_URL = env("REDIS_URL", "redis://localhost:6379/0")
-CELERY_BROKER_URL = REDIS_URL
-CELERY_RESULT_BACKEND = REDIS_URL
-CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", True)
+# Celery. Con REDIS_URL usa Redis como cola (producción). Sin REDIS_URL usa una cola
+# en disco (backend/var/celery), para que el worker y beat funcionen en local sin Docker.
+REDIS_URL = env("REDIS_URL", "")
+CELERY_LOCAL_DIR = Path(env("CELERY_LOCAL_DIR", str(BASE_DIR / "var" / "celery")))
+if REDIS_URL:
+    CELERY_BROKER_URL = REDIS_URL
+    CELERY_RESULT_BACKEND = REDIS_URL
+else:
+    (CELERY_LOCAL_DIR / "results").mkdir(parents=True, exist_ok=True)
+    (CELERY_LOCAL_DIR / "processed").mkdir(parents=True, exist_ok=True)
+    CELERY_BROKER_URL = "filesystem://"
+    CELERY_BROKER_TRANSPORT_OPTIONS = {
+        "data_folder_in": str(CELERY_LOCAL_DIR),
+        "data_folder_out": str(CELERY_LOCAL_DIR),
+        "data_folder_processed": str(CELERY_LOCAL_DIR / "processed"),
+        "stored_in": "file",
+    }
+    CELERY_RESULT_BACKEND = CELERY_LOCAL_DIR.as_uri() + "/results"
+CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", False)
 CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TIMEZONE = TIME_ZONE
-# Importación diaria del feed PLACSP (requiere un proceso "celery beat").
+CELERY_BEAT_SCHEDULE_FILENAME = str(CELERY_LOCAL_DIR / "celerybeat-schedule")
+# Importación diaria del feed PLACSP (requiere los procesos "celery worker" y "celery beat").
+# PLACSP_DAILY_PAGES: páginas del feed que se revisan cada día (las más recientes).
+PLACSP_DAILY_PAGES = int(env("PLACSP_DAILY_PAGES", "3"))
 CELERY_BEAT_SCHEDULE = {
     "import-placsp-daily": {
         "task": "ingestion.import_placsp",
-        "schedule": 60 * 60 * 24,
+        "schedule": crontab(
+            minute=int(env("PLACSP_DAILY_MINUTE", "0")),
+            hour=int(env("PLACSP_DAILY_HOUR", "6")),
+        ),
     },
 }
 

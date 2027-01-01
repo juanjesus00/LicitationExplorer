@@ -22,9 +22,19 @@ class CompanyDocumentSerializer(serializers.ModelSerializer):
         model = CompanyDocument
         fields = (
             "id", "name", "file", "doc_type", "description", "valid_until", "version", "tags",
-            "ai_usage_allowed", "extraction_status", "created_at", "updated_at",
+            "ai_usage_allowed", "extraction_status", "ai_review", "ai_reviewed_at",
+            "created_at", "updated_at",
         )
-        read_only_fields = ("id", "version", "extraction_status", "created_at", "updated_at")
+        read_only_fields = ("id", "version", "extraction_status", "ai_review", "ai_reviewed_at",
+                            "created_at", "updated_at")
+
+    def to_internal_value(self, data):
+        result = super().to_internal_value(data)
+        # En multipart, un checkbox ausente llega como False. Al crear, el uso con IA se
+        # permite por defecto; solo se niega si el cliente lo envía expresamente.
+        if self.instance is None and "ai_usage_allowed" not in data:
+            result["ai_usage_allowed"] = True
+        return result
 
     def validate_file(self, f):
         ext = os.path.splitext(f.name)[1].lower()
@@ -72,6 +82,7 @@ class CompanyDocumentViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
             except Exception:
                 doc.extraction_status = "error"
             doc.save(update_fields=["extracted_text", "extraction_status"])
+        review_document(doc)
         audit(self.request.user, "company_document.uploaded", company=company, target=doc.id)
 
     def perform_update(self, serializer):
@@ -100,4 +111,28 @@ class CompanyDocumentViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
         else:
             doc.extraction_status = "pending"
         doc.save(update_fields=["extracted_text", "extraction_status"])
+        review_document(doc)
         return Response(CompanyDocumentSerializer(doc).data, status=status.HTTP_202_ACCEPTED)
+
+    @action(detail=True, methods=["post"], url_path="review")
+    def review(self, request, company_pk=None, pk=None):
+        """Repite la revisión breve con IA del documento."""
+        doc = self.get_object()
+        self.check_write(doc.company)
+        review_document(doc)
+        return Response(CompanyDocumentSerializer(doc).data)
+
+
+def review_document(doc):
+    """Revisa el documento con IA (o modo demo) y guarda el resultado en el documento."""
+    from django.utils import timezone
+
+    from .ai import review_document as ai_review
+
+    if not doc.extracted_text or doc.extraction_status != "done":
+        return
+    result = ai_review(doc.name, doc.extracted_text, doc.company, doc.valid_until)
+    result["reviewed_at"] = timezone.now().isoformat()
+    doc.ai_review = result
+    doc.ai_reviewed_at = timezone.now()
+    doc.save(update_fields=["ai_review", "ai_reviewed_at"])

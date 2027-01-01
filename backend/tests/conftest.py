@@ -10,6 +10,11 @@ def demo_data(db, settings):
     sigan probando la lógica, se marcan como importación manual.
     """
     settings.DEBUG = True
+    # Los tests no deben llamar a una IA real configurada en el .env local.
+    settings.AI_PROVIDER = "mock"
+    settings.AI_API_KEY = ""
+    settings.AI_MODEL = ""
+    settings.AI_BASE_URL = ""
     call_command("seed_demo", verbosity=0)
     from apps.tenders.models import Source, Tender
 

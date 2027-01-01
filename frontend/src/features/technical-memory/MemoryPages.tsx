@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import { buttonClass } from '../auth/AuthPages'
+import { FileDrop } from '../../components/FileDrop'
 
 type Section = { id: number; title: string; content: string; unverified_claims: string[] }
 type Memory = { id: number; sections: Section[] }
@@ -103,20 +104,23 @@ function SectionEditor({ analysisId, section }: { analysisId: string; section: S
           Frases sin verificar en sus documentos: {section.unverified_claims.join(' · ')}
         </p>
       )}
-      <div className="flex gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <button className={buttonClass} onClick={() => save.mutate()} disabled={save.isPending || text === section.content}>
           Guardar
         </button>
-        <button className="text-sm underline" onClick={() => setShowVersions((v) => !v)}>Versiones</button>
-        <label className="cursor-pointer text-sm underline">
-          Importar .md/.txt
-          <input type="file" accept=".md,.txt" className="hidden" onChange={(e) => {
-            const file = e.target.files?.[0]
-            if (file) importFile.mutate(file)
-            e.target.value = ''
-          }} />
-        </label>
+        <button className="self-center text-sm underline" onClick={() => setShowVersions((v) => !v)}>Versiones</button>
       </div>
+      <FileDrop
+        file={null}
+        onChange={(f) => { if (f) importFile.mutate(f) }}
+        accept=".md,.txt"
+        label="Importar .md o .txt en esta sección"
+        hint="Arrastra el archivo o pulsa para elegirlo"
+        ariaLabel="Importar sección desde archivo"
+        disabled={importFile.isPending}
+        compact
+        className="max-w-md"
+      />
       {importFile.error && <p role="alert" className="text-sm text-red-700">{errorMessage(importFile.error)}</p>}
       {showVersions && (
         <ul className="space-y-1 text-sm">

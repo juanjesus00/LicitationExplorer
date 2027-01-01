@@ -21,6 +21,9 @@ class TenderAnalysis(models.Model):
     ppt_name = models.CharField(max_length=255, blank=True)
     ppt_text = models.TextField(blank=True, help_text="Texto extraído del PPT subido.")
     ppt_uploaded_at = models.DateTimeField(null=True, blank=True)
+    submission = models.JSONField(default=dict, blank=True,
+                                  help_text="Documentación para presentarse: {provider, generated_at, checklist, documents}.")
+    submission_generated_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
 

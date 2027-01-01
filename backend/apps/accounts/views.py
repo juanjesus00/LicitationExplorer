@@ -46,13 +46,31 @@ class RegisterView(APIView):
             user = User.objects.create_user(
                 username=d["email"], email=d["email"], password=d["password"], first_name=d["name"]
             )
-            company = Company.objects.create(name=d["company_name"], created_by=user)
+            account_type = d.get("account_type", "company")
+            company = Company.objects.create(
+                name=d["company_name"],
+                account_type=account_type,
+                created_by=user,
+                community=d.get("community") or "",
+                province=d.get("province") or "",
+                sectors=d.get("sectors") or [],
+            )
+            if account_type == "individual":
+                # La persona física solo consulta licitaciones: no tiene asistente de empresa.
+                company.onboarding_completed = True
+                company.onboarding_step = 7
+                company.save(update_fields=["onboarding_completed", "onboarding_step"])
             CompanyMembership.objects.create(
                 user=user, company=company, role=CompanyRole.COMPANY_ADMIN, status="active"
             )
             audit(user, "user.registered", company=company)
         return Response(
-            {"user": UserSerializer(user).data, "company_id": company.id, **tokens_for(user)},
+            {
+                "user": UserSerializer(user).data,
+                "company_id": company.id,
+                "account_type": company.account_type,
+                **tokens_for(user),
+            },
             status=status.HTTP_201_CREATED,
         )
 

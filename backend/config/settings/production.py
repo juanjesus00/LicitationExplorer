@@ -15,3 +15,7 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = False
 
 if SECRET_KEY == "dev-only-insecure-key-change-me":  # noqa: F405
     raise RuntimeError("Defina DJANGO_SECRET_KEY en producción.")
+
+# En producción la cola de tareas va siempre por Redis (no por disco).
+if not REDIS_URL:  # noqa: F405
+    raise RuntimeError("Defina REDIS_URL en producción.")

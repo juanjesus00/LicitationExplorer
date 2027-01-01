@@ -271,3 +271,93 @@ class TenderAnalysisViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         ser.is_valid(raise_exception=True)
         ser.save(analysis=analysis)
         return Response(ser.data, status=201)
+
+    def _submission_response(self, analysis):
+        data = analysis.submission if isinstance(analysis.submission, dict) else {}
+        return Response({
+            "provider": data.get("provider") or "mock",
+            "checklist": data.get("checklist") or [],
+            "documents": data.get("documents") or [],
+            "generated_at": analysis.submission_generated_at,
+            "ai_active": ai_active_for(analysis.company)[0],
+            "has_ppt": bool(ppt_text_for(analysis)),
+        })
+
+    @action(detail=True, methods=["get", "patch"], url_path="submission")
+    def submission(self, request, pk=None):
+        """Documentación para presentarse: checklist y borradores guardados."""
+        analysis = self.get_object()
+        if request.method == "PATCH":
+            self._edit_check(analysis)
+            data = analysis.submission if isinstance(analysis.submission, dict) else {}
+            body = request.data if isinstance(request.data, dict) else {}
+            if "checklist" in body and isinstance(body["checklist"], list):
+                data["checklist"] = [str(c) for c in body["checklist"] if str(c).strip()]
+            if "documents" in body and isinstance(body["documents"], list):
+                data["documents"] = [
+                    {"title": str(d.get("title") or "Documento"), "content": str(d.get("content") or "")}
+                    for d in body["documents"] if isinstance(d, dict)
+                ]
+            analysis.submission = data
+            analysis.save(update_fields=["submission"])
+        return self._submission_response(analysis)
+
+    @action(detail=True, methods=["post"], url_path="submission/generate")
+    def generate_submission(self, request, pk=None):
+        """Genera con IA la documentación para presentarse a la licitación."""
+        from .submission import _local_draft, generate_submission
+
+        analysis = self.get_object()
+        self._edit_check(analysis)
+        result = generate_submission(analysis)
+        if result is None:
+            # Sin PPT o sin respuesta de la IA: borrador local con los datos del pliego.
+            active, _ = ai_active_for(analysis.company)
+            result = _local_draft(analysis) if (not active or ppt_text_for(analysis)) else {
+                "provider": "mock", "checklist": [], "documents": [],
+            }
+        analysis.submission = result
+        analysis.submission_generated_at = timezone.now()
+        analysis.save(update_fields=["submission", "submission_generated_at"])
+        audit(request.user, "analysis.submission_generated", company=analysis.company, target=analysis.id)
+        return self._submission_response(analysis)
+
+    @action(detail=True, methods=["get"], url_path="submission/export.docx")
+    def export_submission_docx(self, request, pk=None):
+        """Descarga la documentación para presentarse en Word (.docx)."""
+        from docx import Document
+
+        analysis = self.get_object()
+        data = analysis.submission if isinstance(analysis.submission, dict) else {}
+        doc = Document()
+        doc.add_heading(f"Documentación para presentarse: {analysis.tender.title}", level=0)
+        if data.get("checklist"):
+            doc.add_heading("Lista de comprobación", level=1)
+            for item in data["checklist"]:
+                doc.add_paragraph(str(item), style="List Bullet")
+        for d in data.get("documents") or []:
+            doc.add_heading(str(d.get("title") or "Documento"), level=1)
+            doc.add_paragraph(str(d.get("content") or ""))
+        buf = io.BytesIO()
+        doc.save(buf)
+        response = HttpResponse(
+            buf.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        response["Content-Disposition"] = f'attachment; filename="documentacion-presentarse-{analysis.id}.docx"'
+        return response
+
+    @action(detail=True, methods=["get"], url_path="submission/export.pdf")
+    def export_submission_pdf(self, request, pk=None):
+        """Descarga la documentación para presentarse en PDF (texto)."""
+        from apps.technical_memories.pdf import build_pdf
+
+        analysis = self.get_object()
+        data = analysis.submission if isinstance(analysis.submission, dict) else {}
+        sections = [("Lista de comprobación", "\n".join(f"- {c}" for c in data.get("checklist") or []))]
+        for d in data.get("documents") or []:
+            sections.append((str(d.get("title") or "Documento"), str(d.get("content") or "")))
+        pdf = build_pdf(f"Documentación para presentarse: {analysis.tender.title}", sections)
+        response = HttpResponse(pdf, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="documentacion-presentarse-{analysis.id}.pdf"'
+        return response

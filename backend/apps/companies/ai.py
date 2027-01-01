@@ -24,6 +24,13 @@ DEFAULT_BASE_URLS = {
     "anthropic": "https://api.anthropic.com/v1",
 }
 PROVIDERS = ("openai", "google", "anthropic")
+PROVIDER_ALIASES = {"gemini": "google", "google-ai": "google", "claude": "anthropic"}
+
+
+def normalize_provider(value: str) -> str:
+    """Acepta nombres alternativos (gemini, claude) y devuelve el proveedor real."""
+    name = (value or "").strip().lower()
+    return PROVIDER_ALIASES.get(name, name)
 
 
 def default_base_url(provider: str) -> str:
@@ -39,7 +46,7 @@ def _clean(text: str) -> str:
 def resolve_config(company=None) -> dict:
     """Devuelve la configuración efectiva de IA para una empresa."""
     raw = company.ai_config if (company is not None and isinstance(company.ai_config, dict)) else {}
-    provider = str(raw.get("provider") or "").strip().lower()
+    provider = normalize_provider(str(raw.get("provider") or ""))
     if provider and provider != "inherit":
         cfg = {
             "provider": provider,
@@ -49,7 +56,7 @@ def resolve_config(company=None) -> dict:
         }
     else:
         cfg = {
-            "provider": (settings.AI_PROVIDER or "mock").strip().lower(),
+            "provider": normalize_provider(settings.AI_PROVIDER or "mock"),
             "api_key": settings.AI_API_KEY or "",
             "model": settings.AI_MODEL or "",
             "base_url": (settings.AI_BASE_URL or "").strip().rstrip("/"),
@@ -230,4 +237,97 @@ def company_context(company) -> str:
         value = getattr(company, field, None) or []
         if value:
             parts.append(f"{label}: {', '.join(str(v) for v in value)}")
+    documents = company_documents_context(company)
+    if documents:
+        parts.append(f"DOCUMENTOS DE LA EMPRESA:\n{documents}")
     return _clean("\n".join(parts))[:MAX_CONTEXT]
+
+
+def company_documents_context(company, max_chars: int = 7000) -> str:
+    """Texto de los documentos de empresa que permiten uso con IA.
+
+    Cada documento entra con su nombre, tipo, revisión y un extracto del texto.
+    Se reparte el espacio entre todos los documentos disponibles.
+    """
+    docs = [d for d in company.documents.all() if d.ai_usage_allowed and d.extracted_text
+            and getattr(d, "extraction_status", "") == "done"]
+    if not docs:
+        return ""
+    per_doc = max(300, min(1500, max_chars // len(docs)))
+    blocks = []
+    for d in docs:
+        review = d.ai_review if isinstance(d.ai_review, dict) else {}
+        flag = ""
+        if review:
+            flag = " · revisión IA: " + ("válido" if review.get("valid") else "no válido")
+            if review.get("reason"):
+                flag += f" ({review['reason']})"
+        text = _clean(d.extracted_text)[:per_doc]
+        blocks.append(f"[{d.name} · {d.get_doc_type_display()}{flag}]\n{text}")
+    return "\n\n".join(blocks)[:max_chars]
+
+
+def review_document(name: str, text: str, company=None, valid_until=None) -> dict:
+    """Revisión breve de un documento de empresa con IA.
+
+    Devuelve {valid, reason, useful_for, provider}. Si la IA no está activa o falla,
+    se hace una comprobación local básica (modo demo).
+    """
+    text = (text or "").strip()
+    from datetime import date
+
+    expired = bool(valid_until and valid_until < date.today())
+
+    def local_review() -> dict:
+        reasons = []
+        valid = True
+        if len(text) < 40:
+            valid = False
+            reasons.append("el texto es muy corto para saber qué contiene")
+        if expired:
+            valid = False
+            reasons.append("la fecha de vigencia ya pasó")
+        if valid:
+            reasons.append("tiene texto legible y no está caducado")
+        return {
+            "valid": valid,
+            "reason": "; ".join(reasons),
+            "useful_for": [],
+            "provider": "mock",
+        }
+
+    if not text:
+        return {"valid": False, "reason": "no se pudo leer texto del documento",
+                "useful_for": [], "provider": "mock"}
+    cfg = resolve_config(company)
+    if not cfg["enabled"]:
+        return local_review()
+    system = (
+        "Eres un revisor de documentación técnica de empresas que se presentan a "
+        "licitaciones públicas en España. Responde SOLO con JSON válido, en español."
+    )
+    user = (
+        "Revisa brevemente este documento de empresa. Decide si es válido y útil como "
+        "documento técnico de la empresa. Devuelve un JSON con las claves: "
+        "valid (true/false), reason (motivo breve, máximo 200 caracteres), useful_for "
+        "(lista corta de usos: certificación, memoria técnica, solvencia, etc.).\n\n"
+        f"DOCUMENTO: {name}\n"
+        f"VIGENCIA: {'caducado' if expired else (str(valid_until) if valid_until else 'no consta')}\n"
+        f"TEXTO:\n{text[:6000]}"
+    )
+    try:
+        content = _chat(cfg, system, user, max_tokens=300)
+        if content.startswith("```"):
+            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.S)
+        data = json.loads(content)
+        valid = bool(data.get("valid"))
+        if expired:
+            valid = False
+        return {
+            "valid": valid,
+            "reason": _clean(str(data.get("reason") or ""))[:250],
+            "useful_for": [str(x) for x in (data.get("useful_for") or []) if str(x).strip()][:6],
+            "provider": cfg["provider"],
+        }
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError, json.JSONDecodeError, OSError):
+        return local_review()

@@ -4,12 +4,14 @@ import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { buttonClass, inputClass } from '../auth/AuthPages'
 
-type Company = { id: number; name: string }
+type Company = { id: number; name: string; account_type?: 'company' | 'individual' }
 
 // Elige la empresa activa. Si el usuario no tiene ninguna, deja crear una.
 export function CompanySwitcher() {
   const companyId = useSession((s) => s.companyId)
+  const accountType = useSession((s) => s.accountType)
   const setCompany = useSession((s) => s.setCompany)
+  const setAccountType = useSession((s) => s.setAccountType)
   const qc = useQueryClient()
   const [name, setName] = useState('')
 
@@ -25,14 +27,16 @@ export function CompanySwitcher() {
   // Si la empresa guardada ya no existe, o no hay ninguna elegida, usa la primera.
   useEffect(() => {
     if (companies.length === 0) return
-    if (companyId === null || !companies.some((c) => c.id === companyId)) setCompany(companies[0].id)
-  }, [companies, companyId, setCompany])
+    const active = companies.find((c) => c.id === companyId) ?? companies[0]
+    if (companyId === null || active.id !== companyId) setCompany(active.id, active.account_type ?? 'company')
+    else if (accountType === null) setAccountType(active.account_type ?? 'company')
+  }, [companies, companyId, accountType, setCompany, setAccountType])
 
   const create = useMutation({
     mutationFn: async (n: string) => (await api.post<Company>('/companies/', { name: n })).data,
     onSuccess: (c) => {
       setName('')
-      setCompany(c.id)
+      setCompany(c.id, c.account_type ?? 'company')
       qc.invalidateQueries({ queryKey: ['companies'] })
     },
   })
@@ -57,7 +61,11 @@ export function CompanySwitcher() {
 
   return (
     <select aria-label="Empresa activa" className="rounded px-2 py-1 text-slate-900" value={companyId ?? ''}
-      onChange={(e) => setCompany(Number(e.target.value))}>
+      onChange={(e) => {
+        const id = Number(e.target.value)
+        const picked = companies.find((c) => c.id === id)
+        setCompany(id, picked?.account_type ?? 'company')
+      }}>
       {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
     </select>
   )

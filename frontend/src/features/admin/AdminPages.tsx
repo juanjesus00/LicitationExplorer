@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import { buttonClass } from '../auth/AuthPages'
+import { FileDrop } from '../../components/FileDrop'
 
 type Run = {
   id: number; source: string; status: string; started_at: string
@@ -38,12 +39,29 @@ export function IngestionPage() {
   return (
     <section className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-semibold">Importar licitaciones</h1>
-      <form onSubmit={(e) => { e.preventDefault(); if (file) upload.mutate(file) }} className="flex flex-wrap items-center gap-3">
-        <input type="file" accept=".csv,.json" aria-label="Archivo CSV o JSON"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        <button type="submit" disabled={!file || upload.isPending} className={buttonClass}>Importar</button>
+      <form onSubmit={(e) => { e.preventDefault(); if (file) upload.mutate(file) }}
+        className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 className="text-lg font-semibold text-slate-900">Subir archivo de licitaciones</h2>
+        <p className="mt-1 text-sm text-slate-500">Arrastre un archivo CSV o JSON, o púlselo para elegirlo.</p>
+        <FileDrop
+          file={file}
+          onChange={(f) => { setFile(f); setMessage('') }}
+          accept=".csv,.json"
+          label="Arrastra el archivo aquí o pulsa para elegirlo"
+          hint="CSV o JSON"
+          ariaLabel="Archivo CSV o JSON"
+          disabled={upload.isPending}
+          className="mt-4"
+        />
+        <div className="mt-4">
+          <button type="submit" disabled={!file || upload.isPending} className={buttonClass}>
+            {upload.isPending ? 'Importando…' : 'Importar'}
+          </button>
+        </div>
       </form>
-      {message && <p role="status">{message}</p>}
+      {message && (
+        <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">{message}</p>
+      )}
 
       <h2 className="text-lg font-semibold">Historial</h2>
       <table className="w-full bg-white text-sm shadow">

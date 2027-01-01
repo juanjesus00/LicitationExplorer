@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { Field, buttonClass, inputClass } from '../auth/AuthPages'
+import { FileDrop } from '../../components/FileDrop'
 
 type Company = Record<string, unknown> & { id: number; onboarding_step: number; onboarding_completed: boolean }
 
@@ -359,15 +360,24 @@ export function CompanyProfilePage() {
         </ul>
       )}
 
-      <div className="rounded-xl border border-dashed border-emerald-300 bg-white p-5">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900">Subir información de la empresa</h2>
-        <p className="mt-1 text-sm text-slate-600">
+        <p className="mt-1 text-sm text-slate-500">
           Suba un archivo (.md, .txt, .pdf o .docx) con la información de su empresa. La IA lo sintetiza, guarda el contexto en el perfil y actualiza las recomendaciones.
         </p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <input type="file" accept=".md,.markdown,.txt,.pdf,.docx" aria-label="Archivo de resumen"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" />
-          <button type="button" disabled={!file || upload.isPending} onClick={() => file && upload.mutate(file)} className={buttonClass}>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
+          <FileDrop
+            file={file}
+            onChange={setFile}
+            accept=".md,.markdown,.txt,.pdf,.docx"
+            label="Arrastra el resumen aquí o pulsa para elegirlo"
+            hint="PDF, Word, texto o Markdown"
+            ariaLabel="Archivo de resumen"
+            disabled={upload.isPending}
+            compact
+          />
+          <button type="button" disabled={!file || upload.isPending} onClick={() => file && upload.mutate(file)}
+            className={`${buttonClass} self-center whitespace-nowrap`}>
             {upload.isPending ? 'Analizando…' : 'Analizar resumen'}
           </button>
         </div>

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { api, errorMessage } from '../../lib/api'
 import { useSession } from '../../lib/session'
 import { buttonClass, inputClass } from '../auth/AuthPages'
+import { FileDrop } from '../../components/FileDrop'
 
 type Item = { id: number; requirement: number | null; criterion: number | null; coverage: string; notes: string; evidence: string }
 type Task = { id: number; title: string; done: boolean; due_date: string | null }
@@ -136,6 +137,99 @@ export function AnalysesPage() {
   )
 }
 
+type Submission = {
+  provider: string; checklist: string[]; documents: { title: string; content: string }[];
+  generated_at: string | null; ai_active: boolean; has_ppt: boolean
+}
+
+// Documentación para presentarse: la IA propone una lista y borradores editables.
+function SubmissionSection({ analysisId }: { analysisId: string }) {
+  const qc = useQueryClient()
+  const key = ['analysis-submission', analysisId]
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('')
+  const [draft, setDraft] = useState<{ checklist: string[]; documents: { title: string; content: string }[] } | null>(null)
+  const { data } = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const res = (await api.get<Submission>(`/analyses/${analysisId}/submission/`)).data
+      setDraft({ checklist: res.checklist, documents: res.documents })
+      return res
+    },
+  })
+  const generate = useMutation({
+    mutationFn: async () => (await api.post<Submission>(`/analyses/${analysisId}/submission/generate/`)).data,
+    onSuccess: (res) => {
+      setDraft({ checklist: res.checklist, documents: res.documents })
+      qc.setQueryData(key, res)
+      setStatus(res.documents.length || res.checklist.length
+        ? `Documentación generada (proveedor: ${res.provider}).`
+        : 'La IA necesita el PPT para generar la documentación. Súbalo arriba.')
+    },
+    onError: (err) => setError(errorMessage(err)),
+  })
+  const save = useMutation({
+    mutationFn: async () => (await api.patch<Submission>(`/analyses/${analysisId}/submission/`, draft)).data,
+    onSuccess: (res) => { qc.setQueryData(key, res); setStatus('Cambios guardados.') },
+    onError: (err) => setError(errorMessage(err)),
+  })
+  const downloadFile = async (ext: 'docx' | 'pdf') => {
+    const res = await api.get(`/analyses/${analysisId}/submission/export.${ext}/`, { responseType: 'blob' })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(res.data)
+    link.download = `documentacion-presentarse-${analysisId}.${ext}`
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+  if (!data || !draft) return null
+  const updateDoc = (i: number, patch: Partial<{ title: string; content: string }>) =>
+    setDraft({ ...draft, documents: draft.documents.map((d, k) => (k === i ? { ...d, ...patch } : d)) })
+  return (
+    <section className="space-y-3 rounded bg-white p-4 shadow">
+      <h2 className="text-lg font-semibold">Documentación para presentarse</h2>
+      <p className="text-sm text-slate-600">
+        La IA le ayuda a preparar los documentos y la lista de comprobación para entrar en la licitación.
+        Use su perfil y los documentos subidos en Mi empresa. Revise siempre el resultado.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button className={buttonClass} onClick={() => { setError(''); setStatus(''); generate.mutate() }} disabled={generate.isPending}>
+          {generate.isPending ? 'Generando…' : draft.documents.length ? 'Volver a generar' : 'Generar documentación con IA'}
+        </button>
+        {draft.documents.length > 0 && (
+          <>
+            <button className="rounded border px-3 py-1 text-sm" disabled={save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? 'Guardando…' : 'Guardar cambios'}
+            </button>
+            <button className="rounded border px-3 py-1 text-sm" onClick={() => downloadFile('docx')}>Descargar Word</button>
+            <button className="rounded border px-3 py-1 text-sm" onClick={() => downloadFile('pdf')}>Descargar PDF</button>
+          </>
+        )}
+      </div>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {status && <p role="status" className="text-sm text-slate-700">{status}</p>}
+      {draft.checklist.length > 0 && (
+        <div>
+          <h3 className="font-medium">Lista de comprobación</h3>
+          <ul className="list-disc pl-5 text-sm">
+            {draft.checklist.map((c, i) => <li key={i}>{c}</li>)}
+          </ul>
+        </div>
+      )}
+      {draft.documents.map((d, i) => (
+        <div key={i} className="space-y-1">
+          <input aria-label={`Título del documento ${i + 1}`} className={`${inputClass} w-full font-medium`}
+            value={d.title} onChange={(e) => updateDoc(i, { title: e.target.value })} />
+          <textarea aria-label={`Texto de ${d.title}`} rows={5} className="w-full rounded border border-slate-300 p-2 text-sm"
+            value={d.content} onChange={(e) => updateDoc(i, { content: e.target.value })} />
+        </div>
+      ))}
+      {draft.checklist.length === 0 && draft.documents.length === 0 && (
+        <p className="text-sm text-slate-500">Aún no hay documentación generada.</p>
+      )}
+    </section>
+  )
+}
+
 // Matriz de cumplimiento y tareas de un análisis.
 export function AnalysisDetailPage() {
   const { id } = useParams()
@@ -225,10 +319,18 @@ export function AnalysisDetailPage() {
                 ? 'Puede subir otro PPT para reemplazarlo.'
                 : 'La IA necesita el PPT (pliego de prescripciones técnicas) para analizar. Súbalo en PDF, DOCX, TXT o MD.'}
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <input type="file" accept=".md,.markdown,.txt,.pdf,.docx" aria-label="Archivo del PPT"
-                onChange={(e) => { setPptFile(e.target.files?.[0] ?? null); setPptMessage('') }} className="text-sm" />
-              <button type="button" className={buttonClass} disabled={!pptFile || uploadPpt.isPending}
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+              <FileDrop
+                file={pptFile}
+                onChange={(f) => { setPptFile(f); setPptMessage('') }}
+                accept=".md,.markdown,.txt,.pdf,.docx"
+                label="Arrastra el PPT aquí o pulsa para elegirlo"
+                hint="PDF, Word, texto o Markdown"
+                ariaLabel="Archivo del PPT"
+                disabled={uploadPpt.isPending}
+                compact
+              />
+              <button type="button" className={`${buttonClass} self-center whitespace-nowrap`} disabled={!pptFile || uploadPpt.isPending}
                 onClick={() => pptFile && uploadPpt.mutate(pptFile)}>
                 {uploadPpt.isPending ? 'Subiendo…' : a.has_ppt ? 'Subir y volver a analizar' : 'Subir PPT y analizar'}
               </button>
@@ -242,10 +344,18 @@ export function AnalysisDetailPage() {
         {preview?.needs_ppt && (
           <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             <p>{preview.message || 'La IA necesita el PPT para analizar. Súbalo en PDF, DOCX, TXT o MD.'}</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <input type="file" accept=".md,.markdown,.txt,.pdf,.docx" aria-label="Archivo del PPT"
-                onChange={(e) => { setPptFile(e.target.files?.[0] ?? null); setPptMessage('') }} className="text-sm" />
-              <button type="button" className={buttonClass} disabled={!pptFile || uploadPpt.isPending}
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+              <FileDrop
+                file={pptFile}
+                onChange={(f) => { setPptFile(f); setPptMessage('') }}
+                accept=".md,.markdown,.txt,.pdf,.docx"
+                label="Arrastra el PPT aquí o pulsa para elegirlo"
+                hint="PDF, Word, texto o Markdown"
+                ariaLabel="Archivo del PPT"
+                disabled={uploadPpt.isPending}
+                compact
+              />
+              <button type="button" className={`${buttonClass} self-center whitespace-nowrap`} disabled={!pptFile || uploadPpt.isPending}
                 onClick={() => pptFile && uploadPpt.mutate(pptFile)}>
                 {uploadPpt.isPending ? 'Subiendo…' : 'Subir PPT y analizar'}
               </button>
@@ -276,6 +386,8 @@ export function AnalysisDetailPage() {
           ))}
         </tbody>
       </table>
+
+      <SubmissionSection analysisId={id!} />
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Tareas</h2>

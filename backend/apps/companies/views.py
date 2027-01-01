@@ -13,7 +13,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from apps.audit.services import audit
 
 from .summary import extract_text
-from .ai import PROVIDERS, default_base_url, synthesize
+from .ai import PROVIDERS, default_base_url, normalize_provider, synthesize
 
 from .models import Company, CompanyMembership, CompanyRole
 from .permissions import can_edit_company, membership_for, user_company_ids
@@ -166,16 +166,16 @@ class CompanyViewSet(mixins.ListModelMixin, mixins.CreateModelMixin,
                 "has_api_key": bool(raw.get("api_key")),
                 "mcp_url": request.build_absolute_uri("/api/v1/mcp/"),
                 "default_base_urls": {p: default_base_url(p) for p in PROVIDERS},
-                "global_provider": (settings.AI_PROVIDER or "mock").lower(),
+                "global_provider": normalize_provider(settings.AI_PROVIDER or "mock"),
                 "global_configured": bool(
-                    (settings.AI_PROVIDER or "mock").lower() in PROVIDERS
+                    normalize_provider(settings.AI_PROVIDER or "mock") in PROVIDERS
                     and settings.AI_API_KEY and settings.AI_MODEL
                 ),
             })
         if not can_edit_company(request.user, company):
             raise PermissionDenied("Sin permiso para configurar la IA de esta empresa.")
         data = request.data if isinstance(request.data, dict) else {}
-        provider = str(data.get("provider", "inherit")).strip().lower() or "inherit"
+        provider = normalize_provider(str(data.get("provider", "inherit")) or "inherit")
         if provider not in ("inherit", "mock", "mcp") + PROVIDERS:
             return Response({"error": {"code": "bad_provider",
                                        "message": "Proveedor no válido. Use inherit, mock, openai, google, anthropic o mcp.",

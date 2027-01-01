@@ -324,3 +324,30 @@ def import_rows(rows, source=Source.CSV):
                 summary["updated"] += 1
         TenderSourceRecord.objects.create(source=source, external_id=data["external_id"], status="ok", raw_payload=row)
     return summary
+
+
+def import_placsp_feed(url, pages=1, fetch_fn=None, progress=None):
+    """Recorre hasta `pages` páginas del feed Atom de PLACSP e importa las filas.
+
+    Devuelve {"created", "updated", "unchanged", "errors"} con el total.
+    Lanza una excepción si no se puede descargar una página.
+    """
+    from .placsp import fetch as default_fetch, parse_feed
+
+    fetch_fn = fetch_fn or default_fetch
+    total = {"created": 0, "updated": 0, "unchanged": 0, "errors": 0}
+    current = url
+    for page in range(1, pages + 1):
+        text = fetch_fn(current)
+        rows, next_url = parse_feed(text)
+        summary = import_rows(rows, source=Source.PLACSP)
+        total["created"] += summary["created"]
+        total["updated"] += summary["updated"]
+        total["unchanged"] += summary["unchanged"]
+        total["errors"] += len(summary["errors"])
+        if progress is not None:
+            progress(page, len(rows))
+        if not next_url:
+            break
+        current = next_url
+    return total

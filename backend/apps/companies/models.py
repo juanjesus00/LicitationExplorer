@@ -10,9 +10,17 @@ class CompanyRole(models.TextChoices):
 
 
 class Company(models.Model):
-    """Empresa (tenant). Todos los datos privados cuelgan de una empresa."""
+    """Empresa (tenant). Todos los datos privados cuelgan de una empresa.
+
+    account_type distingue entre cuenta de empresa y cuenta de persona física.
+    """
+
+    class AccountType(models.TextChoices):
+        COMPANY = "company", "Empresa"
+        INDIVIDUAL = "individual", "Persona física"
 
     name = models.CharField(max_length=200)
+    account_type = models.CharField(max_length=20, choices=AccountType.choices, default=AccountType.COMPANY)
     legal_name = models.CharField(max_length=200, blank=True)
     tax_id = models.CharField("CIF/NIF", max_length=20, blank=True)
     website = models.URLField(blank=True)
@@ -117,6 +125,9 @@ class CompanyDocument(models.Model):
     ai_usage_allowed = models.BooleanField(default=True)
     extraction_status = models.CharField(max_length=20, default="pending")
     extracted_text = models.TextField(blank=True)
+    ai_review = models.JSONField(default=dict, blank=True,
+                                 help_text="Revisión breve con IA: {valid, reason, useful_for, provider, reviewed_at}.")
+    ai_reviewed_at = models.DateTimeField(null=True, blank=True)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
